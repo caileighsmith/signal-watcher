@@ -48,6 +48,10 @@ export default function LiveFeedPage() {
   const [silenceAlerts, setSilenceAlerts] = useState<SilenceBanner[]>([]);
   const [trendAlerts, setTrendAlerts] = useState<TrendBanner[]>([]);
   const [temperatureMap, setTemperatureMap] = useState<Record<number, WatchlistTemperature>>({});
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportWatchlistId, setExportWatchlistId] = useState("");
+  const [exportFromDate, setExportFromDate] = useState("");
+  const [exportToDate, setExportToDate] = useState("");
 
   const [filterConfidence, setFilterConfidence] = useState(() =>
     typeof window !== "undefined" ? (localStorage.getItem("sw_filter_confidence") ?? "") : ""
@@ -256,6 +260,13 @@ export default function LiveFeedPage() {
           {stories.length} stor{stories.length !== 1 ? "ies" : "y"}
         </span>
 
+        <button
+          onClick={() => setShowExportModal(true)}
+          className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
+        >
+          Export CSV
+        </button>
+
         {/* Notification control */}
         <div className="ml-auto">
           {notifyPermission === "unsupported" ? null : notifyPermission === "denied" ? (
@@ -403,6 +414,69 @@ export default function LiveFeedPage() {
         <p className="mt-6 text-center text-xs text-zinc-600">
           {filterConfidence || filterWatchlistId ? "End of filtered results" : "All caught up"}
         </p>
+      )}
+
+      {showExportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="w-80 rounded-lg bg-zinc-900 p-5 shadow-xl">
+            <h2 className="mb-4 text-sm font-semibold text-zinc-100">Export Stories to CSV</h2>
+
+            <div className="mb-3">
+              <label className="mb-1 block text-xs text-zinc-400">Watchlist topic</label>
+              <select
+                value={exportWatchlistId}
+                onChange={(e) => setExportWatchlistId(e.target.value)}
+                className="w-full rounded bg-zinc-800 px-2 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
+              >
+                <option value="">All topics</option>
+                {watchlistEntries.map((e) => (
+                  <option key={e.id} value={String(e.id)}>{e.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="mb-3">
+              <label className="mb-1 block text-xs text-zinc-400">From date</label>
+              <input
+                type="date"
+                value={exportFromDate}
+                onChange={(e) => setExportFromDate(e.target.value)}
+                className="w-full rounded bg-zinc-800 px-2 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
+              />
+            </div>
+
+            <div className="mb-5">
+              <label className="mb-1 block text-xs text-zinc-400">To date</label>
+              <input
+                type="date"
+                value={exportToDate}
+                onChange={(e) => setExportToDate(e.target.value)}
+                className="w-full rounded bg-zinc-800 px-2 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowExportModal(false)}
+                className="rounded px-3 py-1.5 text-xs text-zinc-400 hover:text-zinc-200"
+              >
+                Cancel
+              </button>
+              <a
+                href={api.stories.exportUrl({
+                  ...(exportWatchlistId ? { watchlist_id: exportWatchlistId } : {}),
+                  ...(exportFromDate ? { from_date: exportFromDate } : {}),
+                  ...(exportToDate ? { to_date: exportToDate } : {}),
+                })}
+                download="signal-watcher-export.csv"
+                onClick={() => setShowExportModal(false)}
+                className="rounded bg-indigo-700 px-3 py-1.5 text-xs text-white hover:bg-indigo-600"
+              >
+                Download
+              </a>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

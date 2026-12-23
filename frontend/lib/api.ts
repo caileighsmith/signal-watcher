@@ -53,6 +53,10 @@ export const api = {
       return get<StoryListResponse>(`/api/stories${qs}`);
     },
     get: (id: number) => get<StoryWithItems>(`/api/stories/${id}`),
+    exportUrl: (params: Record<string, string>) => {
+      const qs = new URLSearchParams(params).toString();
+      return `/api/stories/export${qs ? "?" + qs : ""}`;
+    },
   },
   watchlist: {
     list: () => get<WatchlistEntry[]>("/api/watchlist"),

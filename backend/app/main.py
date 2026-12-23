@@ -1,8 +1,10 @@
 import asyncio
+import csv
+import io
 import json
 import logging
 import logging.config
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -10,6 +12,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from sse_starlette.sse import EventSourceResponse
 
 from .classifier import (
@@ -644,6 +647,52 @@ async def list_stories(
         limit=limit,
     )
     return StoryListResponse(stories=stories, total=total, page=page, limit=limit)
+
+
+@app.get("/api/stories/export")
+async def export_stories(
+    request: Request,
+    watchlist_id: int | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> StreamingResponse:
+    repo = _repo(request)
+    since = from_date or None
+    # Make to_date inclusive of the full day
+    until: str | None = None
+    if to_date:
+        until = to_date if "T" in to_date else f"{to_date}T23:59:59.999999"
+    stories, _ = repo.list_stories(
+        watchlist_id=watchlist_id,
+        since=since,
+        until=until,
+        limit=10_000,
+        page=1,
+    )
+    watchlist = repo.get_watchlist()
+    name_map = {w.id: w.name for w in watchlist}
+
+    def _rows() -> Iterator[str]:
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["id", "headline", "confidence", "source_count", "trust_score",
+                         "first_seen_at", "updated_at", "matched_topics"])
+        yield buf.getvalue()
+        for story in stories:
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            topics = "|".join(name_map.get(wid, str(wid)) for wid in story.matched_watchlist_ids)
+            writer.writerow([
+                story.id, story.headline, story.confidence, story.source_count,
+                round(story.trust_score, 4), story.first_seen_at, story.updated_at, topics,
+            ])
+            yield buf.getvalue()
+
+    return StreamingResponse(
+        _rows(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=signal-watcher-export.csv"},
+    )
 
 
 @app.get("/api/stories/{story_id}", response_model=StoryWithItems)
