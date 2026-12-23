@@ -97,8 +97,17 @@ def _entry_to_raw_google(entry: Any) -> RawItem | None:
     title = getattr(entry, "title", None)
     if not link or not title or not link.startswith(("http://", "https://")):
         return None
-    summary = getattr(entry, "summary", None) or ""
-    text = re.sub(r"<[^>]+>", " ", summary).strip() or None
+    body_html = ""
+    if hasattr(entry, "content") and entry.content:
+        try:
+            body_html = entry.content[0].value or ""
+        except (IndexError, AttributeError):
+            pass
+    if not body_html:
+        body_html = getattr(entry, "summary", None) or ""
+    stripped = re.sub(r"<[^>]+>", " ", body_html).strip()
+    words = stripped.split()
+    text = " ".join(words[:500]) if words else None
     return RawItem(
         source=SOURCE_ID,
         source_name=SOURCE_DISPLAY,

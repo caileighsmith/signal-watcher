@@ -105,6 +105,7 @@ Keywords: {keywords}
 
 Story headline: {headline}
 Story sources: {source_count} source(s)
+Story body (excerpt): {body}
 
 Classify this story and respond with ONLY valid JSON in this exact shape:
 {{
@@ -125,7 +126,7 @@ Rules:
 class NoopClassifier:
     """Standard-mode pass-through. Every matched story is considered relevant."""
 
-    async def classify(self, story: StoryResponse, entry: WatchlistEntry) -> ClassifyResultDict:
+    async def classify(self, story: StoryResponse, entry: WatchlistEntry, body: str | None = None) -> ClassifyResultDict:
         return ClassifyResultDict(relevant=True, intent="", credibility="", reason="")
 
 
@@ -133,12 +134,15 @@ class AIClassifier:
     def __init__(self, provider: LLMProvider) -> None:
         self._provider = provider
 
-    async def classify(self, story: StoryResponse, entry: WatchlistEntry) -> ClassifyResultDict:
+    async def classify(self, story: StoryResponse, entry: WatchlistEntry, body: str | None = None) -> ClassifyResultDict:
+        words = body.split() if body else []
+        body_excerpt = " ".join(words[:500]) if words else "not available"
         prompt = CLASSIFY_PROMPT.format(
             topic=entry.name,
             keywords=", ".join(entry.keywords[:5]),
             headline=story.headline,
             source_count=story.source_count,
+            body=body_excerpt,
         )
         try:
             raw = await self._provider.complete(prompt)

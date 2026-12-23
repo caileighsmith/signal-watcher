@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -99,11 +100,20 @@ def _entry_to_raw(source_name: str, entry: Any) -> RawItem | None:
     if not link or not title or not (link.startswith("http://") or link.startswith("https://")):
         return None
 
-    # Strip HTML from summary — treat content as plain text, never render as HTML
-    summary = getattr(entry, "summary", None) or ""
-    # feedparser decodes HTML entities; strip any remaining tags via simple regex
-    import re
-    text = re.sub(r"<[^>]+>", " ", summary).strip() or None
+    # Prefer full article body from entry.content[0].value; fall back to summary
+    body_html = ""
+    if hasattr(entry, "content") and entry.content:
+        try:
+            body_html = entry.content[0].value or ""
+        except (IndexError, AttributeError):
+            pass
+    if not body_html:
+        body_html = getattr(entry, "summary", None) or ""
+    # Strip HTML tags — never render untrusted feed content as HTML
+    stripped = re.sub(r"<[^>]+>", " ", body_html).strip()
+    # Collapse whitespace then truncate to 500 words
+    words = stripped.split()
+    text = " ".join(words[:500]) if words else None
 
     return RawItem(
         source=SOURCE_ID,
