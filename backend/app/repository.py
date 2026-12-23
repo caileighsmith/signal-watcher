@@ -100,6 +100,7 @@ def _row_to_story(row: sqlite3.Row) -> StoryResponse:
         updated_at=row["updated_at"],
         matched_watchlist_ids=json.loads(row["matched_watchlist_ids"]),
         classifier_result=json.loads(cache) if cache else None,
+        classifier_source_count=row["classifier_source_count"],
         trust_score=row["trust_score"],
     )
 
@@ -399,10 +400,17 @@ class Repository:
                 enabled=True,
             )
 
-    def update_classifier_cache(self, story_id: int, result: dict[str, Any]) -> None:
+    def update_classifier_cache(self, story_id: int, result: dict[str, Any], source_count: int | None = None) -> None:
         self.db.execute(
-            "UPDATE stories SET classifier_cache = ? WHERE id = ?",
-            (json.dumps(result), story_id),
+            "UPDATE stories SET classifier_cache = ?, classifier_source_count = ? WHERE id = ?",
+            (json.dumps(result), source_count, story_id),
+        )
+        self.db.commit()
+
+    def clear_classifier_cache(self, story_id: int) -> None:
+        self.db.execute(
+            "UPDATE stories SET classifier_cache = NULL, classifier_source_count = NULL WHERE id = ?",
+            (story_id,),
         )
         self.db.commit()
 

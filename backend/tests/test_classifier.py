@@ -295,3 +295,53 @@ async def test_pipeline_ai_mode_classifies_at_min_sources():
     assert story2.classifier_result is not None  # type: ignore[union-attr]
     assert story2.classifier_result["intent"] == "analysis"  # type: ignore[index]
     assert story2.classifier_result["credibility"] == "high"  # type: ignore[index]
+
+
+@pytest.mark.asyncio
+async def test_reclassification_on_source_count_growth():
+    """Story classified at source_count=2 gets re-classified when source_count reaches 4."""
+    repo = _make_repo()
+
+    settings = repo.get_settings()
+    settings.mode = "ai"
+    settings.ai_min_sources = 2
+    repo.save_settings(settings)
+
+    call_count = 0
+
+    async def _mock_complete(prompt: str) -> str:
+        nonlocal call_count
+        call_count += 1
+        return json.dumps({
+            "relevant": True, "intent": "breaking", "credibility": "high",
+            "reason": f"Classification call #{call_count}.",
+        })
+
+    mock_provider = AsyncMock()
+    mock_provider.complete = AsyncMock(side_effect=_mock_complete)
+
+    events: list[tuple[str, object]] = []
+
+    async def broadcast(event_type: str, story: object) -> None:
+        events.append((event_type, story))
+
+    pipeline = Pipeline(repo, broadcast, provider=mock_provider)
+
+    base_title = "Federal Reserve raises interest rates by 25 basis points"
+    sources = [
+        ("rss_news", "BBC"),
+        ("google_news", "Reuters"),
+        ("hacker_news", "HackerNews"),
+        ("bluesky", "BlueskyUser"),
+    ]
+    for i, (source, source_name) in enumerate(sources):
+        await pipeline.ingest(RawItem(
+            source=source,
+            source_name=source_name,
+            title=base_title,
+            url=f"https://example.com/reclass-growth-{i}",
+            published_at="2026-12-17T10:00:00+00:00",
+        ))
+
+    # First classification fires at source_count=2; re-classification fires at source_count=4
+    assert call_count == 2

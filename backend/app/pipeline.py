@@ -86,6 +86,20 @@ class Pipeline:
         # Recompute story stats
         updated_story = self._repo.refresh_story_stats(story.id)
 
+        # Clear stale classifier cache when source_count has grown by ≥2 since last classification
+        if (
+            self._provider is not None
+            and updated_story.classifier_result is not None
+            and updated_story.classifier_source_count is not None
+            and updated_story.source_count - updated_story.classifier_source_count >= 2
+        ):
+            settings = self._repo.get_settings()
+            if settings.mode == "ai":
+                self._repo.clear_classifier_cache(updated_story.id)
+                refreshed = self._repo.get_story(updated_story.id)
+                if refreshed is not None:
+                    updated_story = refreshed
+
         # AI classification (opt-in — only when provider configured and mode=ai)
         if self._provider is not None and updated_story.classifier_result is None:
             settings = self._repo.get_settings()
@@ -93,8 +107,8 @@ class Pipeline:
                 classifier = get_classifier("ai", self._provider)
                 matched_entry = next((e for e in entries if e.id in matched_ids), None)
                 if matched_entry is not None:
-                    result = await classifier.classify(updated_story, matched_entry)
-                    self._repo.update_classifier_cache(updated_story.id, result.to_dict())
+                    result = await classifier.classify(updated_story, matched_entry, body=raw.text)
+                    self._repo.update_classifier_cache(updated_story.id, result.to_dict(), updated_story.source_count)
                     refreshed = self._repo.get_story(updated_story.id)
                     if refreshed is not None:
                         updated_story = refreshed
