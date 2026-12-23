@@ -103,6 +103,15 @@ class Pipeline:
         if updated_story.confidence != prev_confidence:
             self._repo.record_story_event(updated_story.id, "confidence_changed", updated_story.confidence)
 
+        # Embargo detection: flag coordinated releases (5+ sources within 90s)
+        if updated_story.source_count >= 5:
+            is_embargo = self._repo.check_embargo(updated_story.id)
+            if is_embargo != updated_story.is_embargo_release:
+                self._repo.set_embargo_flag(updated_story.id, is_embargo)
+                refreshed = self._repo.get_story(updated_story.id)
+                if refreshed is not None:
+                    updated_story = refreshed
+
         # Clear stale classifier cache when source_count has grown by ≥2 since last classification
         if (
             self._provider is not None

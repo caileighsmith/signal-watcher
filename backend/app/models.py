@@ -11,6 +11,7 @@ class WatchlistCreate(BaseModel):
     exclude: list[str] = []
     enabled: bool = True
     custom_feeds: list[str] = []
+    slack_channel: str = ""
 
     @field_validator("keywords")
     @classmethod
@@ -27,6 +28,7 @@ class WatchlistUpdate(BaseModel):
     exclude: list[str] | None = None
     enabled: bool | None = None
     custom_feeds: list[str] | None = None
+    slack_channel: str | None = None
 
 
 class WatchlistEntry(BaseModel):
@@ -38,6 +40,7 @@ class WatchlistEntry(BaseModel):
     enabled: bool
     created_at: str
     custom_feeds: list[str] = []
+    slack_channel: str = ""
 
 
 # ── Items ──────────────────────────────────────────────────────────────────────
@@ -83,6 +86,9 @@ class StoryResponse(BaseModel):
     classifier_source_count: int | None = None
     trust_score: float = 0.0
     entities: list[dict] = []
+    is_embargo_release: bool = False
+    source_diversity: float = 1.0
+    tags: list[str] = []
 
 
 class StoryWithItems(StoryResponse):
@@ -130,6 +136,8 @@ class AppSettings(BaseModel):
     slack_webhook_url: str = ""
     webhook_threshold_confidence: str = "widely_reported"
     webhook_threshold_intent: str = "breaking"
+    digest_slack_time: str = ""
+    digest_slack_channel: str = ""
 
     @field_validator("mode")
     @classmethod
@@ -143,6 +151,22 @@ class AppSettings(BaseModel):
     def valid_provider(cls, v: str) -> str:
         if v not in ("anthropic", "openai", "gemini"):
             raise ValueError("ai_provider must be 'anthropic', 'openai', or 'gemini'")
+        return v
+
+
+# ── Tags ──────────────────────────────────────────────────────────────────────
+
+class TagRequest(BaseModel):
+    tag: str
+
+    @field_validator("tag")
+    @classmethod
+    def tag_not_empty(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not v:
+            raise ValueError("tag must not be empty")
+        if len(v) > 50:
+            raise ValueError("tag must be 50 characters or fewer")
         return v
 
 
@@ -202,3 +226,69 @@ class DigestTopicResult(BaseModel):
 class DigestResponse(BaseModel):
     topics: list[DigestTopicResult]
     generated_at: str
+
+
+# ── Watchlist temperature ───────────────────────────────────────────────────────
+
+class WatchlistTemperature(BaseModel):
+    watchlist_id: int
+    stories_last_2h: int
+    avg_daily_per_2h: float
+    ratio: float
+
+
+# ── Entity enrichment ─────────────────────────────────────────────────────────
+
+class EntityEnrichment(BaseModel):
+    entity_name: str
+    entity_type: str = ""
+    wikipedia_title: str = ""
+    wikipedia_summary: str = ""
+    wikipedia_image: str = ""
+    wikipedia_url: str = ""
+    ddg_abstract: str = ""
+    ddg_image: str = ""
+    ai_brief: str = ""
+    fetched_at: str = ""
+    ai_generated_at: str = ""
+    is_stale: bool = False
+
+
+# ── Search synthesis ───────────────────────────────────────────────────────────
+
+class SearchSynthesisRequest(BaseModel):
+    query: str
+    story_ids: list[int]
+
+
+class SearchSynthesisResponse(BaseModel):
+    synthesis: str
+    story_count: int
+
+
+# ── Sitrep ─────────────────────────────────────────────────────────────────────
+
+class SitrepRequest(BaseModel):
+    days: int = 7
+    watchlist_id: int | None = None
+
+
+class SitrepResponse(BaseModel):
+    situation: str
+    key_developments: list[str] = []
+    key_entities: list[str] = []
+    confidence_assessment: str = ""
+    gaps: str = ""
+    recommended_focus: str = ""
+    story_count: int = 0
+    generated_at: str
+
+
+# ── Admin ───────────────────────────────────────────────────────────────────────
+
+class AdminAuthRequest(BaseModel):
+    password: str
+
+
+class WebhookUrlBody(BaseModel):
+    url: str

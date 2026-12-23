@@ -7,6 +7,7 @@ export interface WatchlistEntry {
   enabled: boolean;
   created_at: string;
   custom_feeds: string[];
+  slack_channel: string;
 }
 
 export interface WatchlistCreate {
@@ -16,6 +17,7 @@ export interface WatchlistCreate {
   exclude?: string[];
   enabled?: boolean;
   custom_feeds?: string[];
+  slack_channel?: string;
 }
 
 export interface ItemResponse {
@@ -39,6 +41,7 @@ export interface ClassifierResult {
   intent: "breaking" | "analysis" | "rumor" | "noise" | "";
   credibility: "high" | "medium" | "low" | "";
   reason: string;
+  key_quote: string | null;
 }
 
 export interface StoryEntity {
@@ -57,6 +60,9 @@ export interface StoryResponse {
   classifier_result: ClassifierResult | null;
   trust_score: number;
   entities: StoryEntity[];
+  is_embargo_release: boolean;
+  source_diversity: number;
+  tags: string[];
 }
 
 export interface StoryEvent {
@@ -100,6 +106,8 @@ export interface AppSettings {
   sources: Record<string, unknown>;
   webhook_threshold_confidence: string;
   webhook_threshold_intent: string;
+  digest_slack_time: string;
+  digest_slack_channel: string;
 }
 
 export interface WatchlistGenerateResponse {
@@ -118,4 +126,37 @@ export interface DigestTopicResult {
 export interface DigestResponse {
   topics: DigestTopicResult[];
   generated_at: string;
+}
+
+export interface WatchlistTemperature {
+  watchlist_id: number;
+  stories_last_2h: number;
+  avg_daily_per_2h: number;
+  ratio: number;
+}
+
+export interface EntityEnrichment {
+  entity_name: string;
+  entity_type: string;
+  wikipedia_title: string;
+  wikipedia_summary: string;
+  wikipedia_image: string;
+  wikipedia_url: string;
+  ddg_abstract: string;
+  ddg_image: string;
+  ai_brief: string;
+  fetched_at: string;
+  ai_generated_at: string;
+  is_stale: boolean;
+}
+
+export interface SearchSynthesisResponse {
+  synthesis: string;
+  story_count: number;
+}
+
+export interface WatchlistStats {
+  keyword_counts: Record<string, number>;
+  total_stories_7d: number;
+  total_items_7d: number;
 }

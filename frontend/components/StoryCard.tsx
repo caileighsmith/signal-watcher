@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import Link from "next/link";
 
 import type { ClassifierResult, StoryEntity, StoryEvent, StoryResponse, StoryWithItems } from "@/lib/types";
 import { api } from "@/lib/api";
@@ -79,10 +80,96 @@ function EntityChips({ entities }: { entities: StoryEntity[] }) {
   return (
     <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
       {entities.map((e, i) => (
-        <span key={i} className={`rounded px-2 py-0.5 font-medium ${ENTITY_STYLES[e.type] ?? "bg-zinc-800 text-zinc-400"}`}>
+        <Link
+          key={i}
+          href={`/intel/entity/${encodeURIComponent(e.name)}`}
+          className={`rounded px-2 py-0.5 font-medium hover:opacity-80 transition-opacity ${ENTITY_STYLES[e.type] ?? "bg-zinc-800 text-zinc-400"}`}
+        >
           {e.name}
+        </Link>
+      ))}
+    </div>
+  );
+}
+
+function TagBar({ storyId, initialTags }: { storyId: number; initialTags: string[] }) {
+  const [tags, setTags] = useState<string[]>(initialTags);
+  const [input, setInput] = useState("");
+  const [adding, setAdding] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  async function addTag(tag: string) {
+    const t = tag.trim().toLowerCase();
+    if (!t || tags.includes(t)) { setInput(""); return; }
+    const res = await fetch(`/api/stories/${storyId}/tags`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tag: t }),
+    });
+    if (res.ok) {
+      const data = await res.json() as { tags: string[] };
+      setTags(data.tags);
+    }
+    setInput("");
+    setAdding(false);
+  }
+
+  async function removeTag(tag: string) {
+    const res = await fetch(`/api/stories/${storyId}/tags/${encodeURIComponent(tag)}`, { method: "DELETE" });
+    if (res.ok) {
+      const data = await res.json() as { tags: string[] };
+      setTags(data.tags);
+    }
+  }
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {tags.map((tag) => (
+        <span key={tag} className="flex items-center gap-1 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300">
+          {tag === "bookmarked" ? "🔖" : "#"}{tag}
+          <button
+            onClick={() => void removeTag(tag)}
+            className="ml-0.5 text-zinc-500 hover:text-zinc-200 leading-none"
+            aria-label={`Remove tag ${tag}`}
+          >
+            ×
+          </button>
         </span>
       ))}
+      {adding ? (
+        <input
+          ref={inputRef}
+          autoFocus
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void addTag(input);
+            if (e.key === "Escape") { setAdding(false); setInput(""); }
+          }}
+          onBlur={() => { if (input.trim()) void addTag(input); else setAdding(false); }}
+          placeholder="tag name…"
+          className="w-24 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-200 outline-none focus:ring-1 focus:ring-amber-500/50"
+        />
+      ) : (
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => { setAdding(true); setTimeout(() => inputRef.current?.focus(), 0); }}
+            className="rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-500 hover:text-zinc-300 hover:border-zinc-500"
+            title="Add tag"
+          >
+            + tag
+          </button>
+          {!tags.includes("bookmarked") && (
+            <button
+              onClick={() => void addTag("bookmarked")}
+              className="text-zinc-600 hover:text-amber-400 text-sm"
+              title="Bookmark"
+            >
+              🔖
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -164,6 +251,16 @@ export function StoryCard({
             {entryNames}
           </span>
         )}
+        {story.is_embargo_release && (
+          <span className="rounded bg-zinc-700 px-2 py-0.5 text-xs text-zinc-300">
+            coordinated release
+          </span>
+        )}
+        {story.source_diversity < 0.4 && story.source_count >= 3 && (
+          <span className="rounded bg-amber-900/60 px-2 py-0.5 text-xs text-amber-300">
+            low diversity
+          </span>
+        )}
         <span className="ml-auto text-xs text-zinc-500">{timeAgo(story.updated_at)}</span>
       </div>
 
@@ -182,7 +279,13 @@ export function StoryCard({
       </div>
 
       {story.classifier_result && <AIBadges result={story.classifier_result} />}
+      {story.classifier_result?.key_quote && (
+        <p className="mt-2 border-l-2 border-zinc-700 pl-3 text-xs italic text-zinc-400">
+          &ldquo;{story.classifier_result.key_quote}&rdquo;
+        </p>
+      )}
       <EntityChips entities={story.entities} />
+      <TagBar storyId={story.id} initialTags={story.tags} />
 
       {expanded && detail && (
         <div className="mt-3 space-y-2 border-t border-zinc-800 pt-3">

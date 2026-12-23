@@ -1,56 +1,89 @@
 import asyncio
+import csv
+import hmac
+import io
 import json
 import logging
 import logging.config
-from collections.abc import AsyncGenerator
+import os
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from sse_starlette.sse import EventSourceResponse
 
 from .classifier import (
     DIGEST_PROMPT,
+    ENTITY_BRIEF_PROMPT,
     GENERATE_PROMPT,
+    SEARCH_SYNTHESIS_PROMPT,
+    SITREP_PROMPT,
     get_provider,
     parse_digest_response,
+    parse_entity_brief_response,
     parse_generate_response,
+    parse_search_synthesis,
+    parse_sitrep_response,
 )
 from .collectors.base import SourceHealth
 from .collectors.bluesky import SOURCE_DISPLAY as BS_DISPLAY
 from .collectors.bluesky import SOURCE_ID as BS_ID
 from .collectors.bluesky import BlueskyCollector
+from .collectors.courtlistener import SOURCE_DISPLAY as CL_DISPLAY
+from .collectors.courtlistener import SOURCE_ID as CL_ID
+from .collectors.courtlistener import CourtListenerCollector
+from .collectors.github import SOURCE_DISPLAY as GITHUB_DISPLAY
+from .collectors.github import SOURCE_ID as GITHUB_ID
+from .collectors.github import GitHubCollector
 from .collectors.google_news import SOURCE_DISPLAY as GN_DISPLAY
 from .collectors.google_news import SOURCE_ID as GN_ID
 from .collectors.google_news import GoogleNewsCollector
 from .collectors.hacker_news import SOURCE_DISPLAY as HN_DISPLAY
 from .collectors.hacker_news import SOURCE_ID as HN_ID
 from .collectors.hacker_news import HackerNewsCollector
+from .collectors.mastodon import SOURCE_DISPLAY as MASTODON_DISPLAY
+from .collectors.mastodon import SOURCE_ID as MASTODON_ID
+from .collectors.mastodon import MastodonCollector
 from .collectors.rss_news import SOURCE_DISPLAY, SOURCE_ID, RSSNewsCollector
 from .collectors.sec_edgar import SOURCE_DISPLAY as EDGAR_DISPLAY
 from .collectors.sec_edgar import SOURCE_ID as EDGAR_ID
 from .collectors.sec_edgar import SECEdgarCollector
+from .collectors.wikipedia import SOURCE_DISPLAY as WIKIPEDIA_DISPLAY
+from .collectors.wikipedia import SOURCE_ID as WIKIPEDIA_ID
+from .collectors.wikipedia import WikipediaCollector
 from .config import config
-from .db.init import init_db
+from .db.init import SCHEMA_VERSION, init_db
 from .demo import FIXTURE_ITEMS, run_demo
+from .enrichment import fetch_ddg, fetch_wikipedia
 from .models import (
+    AdminAuthRequest,
     AppSettings,
     DemoInjectRequest,
     DigestResponse,
     DigestTopicResult,
+    EntityEnrichment,
+    SearchSynthesisRequest,
+    SearchSynthesisResponse,
     SilenceAlert,
+    SitrepRequest,
+    SitrepResponse,
     SourceUpdate,
     StoryListResponse,
     StoryWithItems,
+    TagRequest,
     TrendAlert,
     WatchlistCreate,
     WatchlistEntry,
     WatchlistGenerateRequest,
     WatchlistGenerateResponse,
+    WatchlistTemperature,
     WatchlistUpdate,
+    WebhookUrlBody,
 )
 from .pipeline import Pipeline
 from .repository import Repository
@@ -64,10 +97,14 @@ _sse_queues: list[asyncio.Queue[dict[str, Any]]] = []
 
 _health_registry: dict[str, SourceHealth] = {
     SOURCE_ID: SourceHealth(source_id=SOURCE_ID, source_name=SOURCE_DISPLAY, poll_interval=300),
+    GITHUB_ID: SourceHealth(source_id=GITHUB_ID, source_name=GITHUB_DISPLAY, poll_interval=600),
     GN_ID: SourceHealth(source_id=GN_ID, source_name=GN_DISPLAY, poll_interval=300),
     HN_ID: SourceHealth(source_id=HN_ID, source_name=HN_DISPLAY, poll_interval=300),
     BS_ID: SourceHealth(source_id=BS_ID, source_name=BS_DISPLAY, poll_interval=None),
+    MASTODON_ID: SourceHealth(source_id=MASTODON_ID, source_name=MASTODON_DISPLAY, poll_interval=60),
+    WIKIPEDIA_ID: SourceHealth(source_id=WIKIPEDIA_ID, source_name=WIKIPEDIA_DISPLAY, poll_interval=90),
     EDGAR_ID: SourceHealth(source_id=EDGAR_ID, source_name=EDGAR_DISPLAY, poll_interval=600, enabled=False),
+    CL_ID: SourceHealth(source_id=CL_ID, source_name=CL_DISPLAY, poll_interval=900),
 }
 
 _collector_tasks_by_id: dict[str, asyncio.Task[None]] = {}
@@ -78,18 +115,43 @@ _digest_cache: dict[str, Any] = {}
 # Tracks when each entity last fired a trend_alert; key = "type:name"
 _trend_fired_at: dict[str, datetime] = {}
 
+# Tracks the last "YYYY-MM-DDTHH:MM" key the daily digest was sent to prevent double-posting
+_last_digest_fired_key: str = ""
 
-async def _post_slack(url: str, text: str) -> None:
+# Story IDs that have already received a "went cold" Slack alert (in-memory, resets on restart)
+_cold_story_alerted: set[int] = set()
+
+# Admin: app start time for uptime reporting, and paused collector source IDs
+_app_start_time: datetime = datetime.now(UTC)
+_paused_collector_source_ids: set[str] = set()
+
+
+_CONFIDENCE_RANK = {"unconfirmed": 0, "multiple": 1, "widely_reported": 2}
+
+_VALID_ALERT_TYPES = {"breaking", "digest", "cold_story", "trend", "silence"}
+
+
+async def _post_slack(url: str, text: str, channel: str = "", thread_ts: str = "") -> dict[str, Any]:
+    payload: dict[str, Any] = {"text": text}
+    if channel:
+        payload["channel"] = channel
+    if thread_ts:
+        payload["thread_ts"] = thread_ts
     async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.post(url, json={"text": text})
+        r = await client.post(url, json=payload)
         r.raise_for_status()
+        try:
+            return r.json()
+        except Exception:
+            return {}
 
 
-async def _fire_and_forget_slack(url: str, text: str) -> None:
+async def _fire_and_forget_slack(url: str, text: str, channel: str = "", thread_ts: str = "") -> dict[str, Any]:
     try:
-        await _post_slack(url, text)
+        return await _post_slack(url, text, channel, thread_ts)
     except Exception as exc:
         log.warning("slack webhook failed: %s", type(exc).__name__)
+        return {}
 
 
 async def _broadcast(event_type: str, story: Any) -> None:
@@ -163,6 +225,58 @@ async def start_collector(
         log.info("Bluesky collector started")
         return task
 
+    if source_id == GITHUB_ID:
+        github_cfg = settings.sources.get(GITHUB_ID, {})
+        health = _health_registry[GITHUB_ID]
+        health.enabled = True
+        health.poll_interval = int(github_cfg.get("poll_interval", 600))
+        github_collector = GitHubCollector(pipeline, repo, health, contact_email=config.contact_email)
+        task = asyncio.create_task(
+            github_collector.run(health.poll_interval),
+            name="github_collector",
+        )
+        log.info("GitHub collector started, interval=%ds", health.poll_interval)
+        return task
+
+    if source_id == MASTODON_ID:
+        mastodon_cfg = settings.sources.get(MASTODON_ID, {})
+        health = _health_registry[MASTODON_ID]
+        health.enabled = True
+        health.poll_interval = int(mastodon_cfg.get("poll_interval", 60))
+        mastodon_collector = MastodonCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            mastodon_collector.run(health.poll_interval),
+            name="mastodon_collector",
+        )
+        log.info("Mastodon collector started, interval=%ds", health.poll_interval)
+        return task
+
+    if source_id == WIKIPEDIA_ID:
+        wikipedia_cfg = settings.sources.get(WIKIPEDIA_ID, {})
+        health = _health_registry[WIKIPEDIA_ID]
+        health.enabled = True
+        health.poll_interval = int(wikipedia_cfg.get("poll_interval", 90))
+        wikipedia_collector = WikipediaCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            wikipedia_collector.run(health.poll_interval),
+            name="wikipedia_collector",
+        )
+        log.info("Wikipedia collector started, interval=%ds", health.poll_interval)
+        return task
+
+    if source_id == CL_ID:
+        cl_cfg = settings.sources.get(CL_ID, {})
+        health = _health_registry[CL_ID]
+        health.enabled = True
+        health.poll_interval = int(cl_cfg.get("poll_interval", 900))
+        cl_collector = CourtListenerCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            cl_collector.run(health.poll_interval),
+            name="courtlistener_collector",
+        )
+        log.info("CourtListener collector started, interval=%ds", health.poll_interval)
+        return task
+
     if source_id == EDGAR_ID:
         if not config.contact_email:
             log.warning(
@@ -192,9 +306,12 @@ async def _prune_loop(repo: Repository) -> None:
     while True:
         try:
             settings = repo.get_settings()
-            removed = repo.prune_old_items(settings.prune_days)
-            if removed:
-                log.info("pruned %d old items (retention=%d days)", removed, settings.prune_days)
+            if settings.prune_days == 0:
+                log.info("pruning disabled (prune_days=0) — skipping")
+            else:
+                removed = repo.prune_old_items(settings.prune_days)
+                if removed:
+                    log.info("pruned %d old items (retention=%d days)", removed, settings.prune_days)
         except Exception as exc:
             log.warning("prune error: %s", exc)
         await asyncio.sleep(86_400)  # run again in 24 h
@@ -224,6 +341,13 @@ async def _silence_check_loop(repo: Repository) -> None:
                     log.info(
                         "silence_alert for '%s' (avg_daily=%.1f)", entry.name, avg_daily
                     )
+                    silence_url = repo.get_slack_webhook("silence") or config.slack_webhook_url
+                    if silence_url:
+                        slack_text = (
+                            f"*Silence alert — {entry.name}*\n"
+                            f"No stories in last 24 h (avg {round(avg_daily, 1):.1f}/day over last 7 days)"
+                        )
+                        await _fire_and_forget_slack(silence_url, slack_text)
         except Exception as exc:
             log.warning("silence_check error: %s", exc)
         await asyncio.sleep(3600)
@@ -259,13 +383,102 @@ async def _trend_check_loop(repo: Repository) -> None:
                         entity["entity_name"],
                         entity["story_count"],
                     )
+                    trend_url = repo.get_slack_webhook("trend") or config.slack_webhook_url
+                    if trend_url:
+                        slack_text = (
+                            f"*Trending — {entity['entity_name']}* ({entity['entity_type']})\n"
+                            f"{entity['story_count']} stories in the last 2 hours"
+                        )
+                        await _fire_and_forget_slack(trend_url, slack_text)
         except Exception as exc:
             log.warning("trend_check error: %s", exc)
         await asyncio.sleep(900)  # 15 minutes
 
 
+async def _digest_scheduler_loop(repo: Repository) -> None:
+    global _last_digest_fired_key
+    await asyncio.sleep(5)
+    while True:
+        try:
+            settings = repo.get_settings()
+            digest_time = settings.digest_slack_time
+            digest_url = repo.get_slack_webhook("digest") or config.slack_webhook_url
+            if digest_time and digest_url:
+                now_utc = datetime.now(UTC)
+                current_hhmm = now_utc.strftime("%H:%M")
+                fire_key = f"{now_utc.strftime('%Y-%m-%d')}T{current_hhmm}"
+                if current_hhmm == digest_time and fire_key != _last_digest_fired_key:
+                    _last_digest_fired_key = fire_key
+                    provider = get_provider(
+                        ai_provider=settings.ai_provider,
+                        ai_model=settings.ai_model,
+                        anthropic_api_key=config.anthropic_api_key,
+                        openai_api_key=config.openai_api_key,
+                        gemini_api_key=config.gemini_api_key,
+                    )
+                    if provider is None:
+                        log.warning("digest scheduler: no AI provider configured, skipping")
+                    else:
+                        entries = repo.get_watchlist_enabled()
+                        since_24h = (now_utc - timedelta(hours=24)).isoformat()
+                        channel = settings.digest_slack_channel
+                        posted = 0
+                        for entry in entries:
+                            stories = repo.get_top_stories_for_watchlist(entry.id, since_24h, limit=5)
+                            if not stories:
+                                continue
+                            story_lines = "\n".join(
+                                f"- {s.headline} ({s.confidence}, {s.source_count} source(s))"
+                                for s in stories
+                            )
+                            prompt = DIGEST_PROMPT.format(topic=entry.name, stories=story_lines)
+                            try:
+                                raw = await provider.complete(prompt)
+                                summary = parse_digest_response(raw)
+                            except Exception as exc:
+                                log.warning("digest scheduler topic '%s': %s", entry.name, exc)
+                                summary = "Summary unavailable."
+                            text = f"*Daily Digest — {entry.name}*\n{summary}"
+                            await _fire_and_forget_slack(digest_url, text, channel)
+                            posted += 1
+                        log.info("digest scheduler: posted %d topic(s) to Slack at %s", posted, digest_time)
+        except Exception as exc:
+            log.warning("digest_scheduler_loop error: %s", exc)
+        await asyncio.sleep(60)
+
+
+async def _cold_story_loop(repo: Repository) -> None:
+    await asyncio.sleep(60)  # let collectors settle on startup
+    while True:
+        try:
+            cold_story_url = repo.get_slack_webhook("cold_story") or config.slack_webhook_url
+            if cold_story_url:
+                now = datetime.now(UTC)
+                before_12h = (now - timedelta(hours=12)).isoformat()
+                cold_stories = repo.get_cold_widely_reported_stories(before_12h)
+                for story in cold_stories:
+                    if story.id not in _cold_story_alerted:
+                        _cold_story_alerted.add(story.id)
+                        text = (
+                            f"Story went cold: {story.headline} — "
+                            f"no new sources in 12h (had {story.source_count} sources)"
+                        )
+                        await _fire_and_forget_slack(cold_story_url, text)
+                        log.info(
+                            "cold_story_alert: story_id=%d headline='%s' sources=%d",
+                            story.id,
+                            story.headline,
+                            story.source_count,
+                        )
+        except Exception as exc:
+            log.warning("cold_story_loop error: %s", exc)
+        await asyncio.sleep(3600)  # run every hour
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    global _app_start_time
+    _app_start_time = datetime.now(UTC)
     conn = init_db(config.db_path)
     repo = Repository(conn)
     repo.seed_watchlist_if_empty()
@@ -283,29 +496,40 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     async def _broadcast_with_slack(event_type: str, story: Any) -> None:
         await _broadcast(event_type, story)
-        if event_type not in ("story_created", "story_updated") or not config.slack_webhook_url:
+        breaking_url = repo.get_slack_webhook("breaking") or config.slack_webhook_url
+        if event_type not in ("story_created", "story_updated") or not breaking_url:
             return
         cfg = repo.get_settings()
-        if story.confidence != cfg.webhook_threshold_confidence:
+        if _CONFIDENCE_RANK.get(story.confidence, 0) < _CONFIDENCE_RANK.get(cfg.webhook_threshold_confidence, 0):
             return
         intent = (story.classifier_result or {}).get("intent")
         if intent != cfg.webhook_threshold_intent:
             return
         watchlist = repo.get_watchlist()
-        topics = [w.name for w in watchlist if w.id in story.matched_watchlist_ids]
-        topic = topics[0] if topics else "Signal"
+        matched = [w for w in watchlist if w.id in story.matched_watchlist_ids]
+        topic = matched[0].name if matched else "Signal"
+        slack_channel = matched[0].slack_channel if matched else ""
         text = f"*{topic}* — {story.headline}\n{story.confidence} · {intent} · {story.source_count} sources"
-        asyncio.create_task(
-            _fire_and_forget_slack(config.slack_webhook_url, text),
-            name="slack_alert",
-        )
+        story_id: int = story.id
+        existing_ts = repo.get_slack_thread_ts(story_id)
+
+        async def _post_and_store_ts() -> None:
+            result = await _fire_and_forget_slack(
+                breaking_url, text, slack_channel, existing_ts or ""
+            )
+            if not existing_ts:
+                ts = result.get("ts") or result.get("message", {}).get("ts")
+                if ts:
+                    repo.set_slack_thread_ts(story_id, str(ts))
+
+        asyncio.create_task(_post_and_store_ts(), name="slack_alert")
 
     pipeline = Pipeline(repo, _broadcast_with_slack, provider=ai_provider)
     app.state.repo = repo
     app.state.pipeline = pipeline
 
     if not config.demo_mode:
-        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, EDGAR_ID):
+        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, GITHUB_ID, MASTODON_ID, WIKIPEDIA_ID, EDGAR_ID, CL_ID):
             src_cfg = settings.sources.get(src_id, {})
             if src_cfg.get("enabled", True):
                 task = await start_collector(src_id, settings, pipeline, repo)
@@ -321,6 +545,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     trend_task: asyncio.Task[None] = asyncio.create_task(
         _trend_check_loop(repo), name="trend_checker"
     )
+    digest_task: asyncio.Task[None] = asyncio.create_task(
+        _digest_scheduler_loop(repo), name="digest_scheduler"
+    )
+    cold_story_task: asyncio.Task[None] = asyncio.create_task(
+        _cold_story_loop(repo), name="cold_story_checker"
+    )
 
     if config.demo_mode:
         log.info("Demo mode active")
@@ -333,7 +563,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     prune_task.cancel()
     silence_task.cancel()
     trend_task.cancel()
-    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, silence_task, trend_task, return_exceptions=True)
+    digest_task.cancel()
+    cold_story_task.cancel()
+    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, silence_task, trend_task, digest_task, cold_story_task, return_exceptions=True)
     _collector_tasks_by_id.clear()
     log.info("Shutdown complete")
 
@@ -365,6 +597,11 @@ async def list_watchlist(request: Request) -> list[WatchlistEntry]:
     return _repo(request).get_watchlist()
 
 
+@app.get("/api/watchlist/temperature", response_model=list[WatchlistTemperature])
+async def watchlist_temperature(request: Request) -> list[WatchlistTemperature]:
+    return [WatchlistTemperature(**item) for item in _repo(request).get_watchlist_temperature()]
+
+
 @app.post("/api/watchlist", response_model=WatchlistEntry, status_code=201)
 async def create_watchlist_entry(request: Request, body: WatchlistCreate) -> WatchlistEntry:
     return _repo(request).create_watchlist_entry(
@@ -374,6 +611,7 @@ async def create_watchlist_entry(request: Request, body: WatchlistCreate) -> Wat
         exclude=body.exclude,
         enabled=body.enabled,
         custom_feeds=body.custom_feeds,
+        slack_channel=body.slack_channel,
     )
 
 
@@ -392,6 +630,13 @@ async def update_watchlist_entry(
 async def delete_watchlist_entry(request: Request, entry_id: int) -> None:
     if not _repo(request).delete_watchlist_entry(entry_id):
         raise HTTPException(status_code=404, detail="Watchlist entry not found")
+
+
+@app.get("/api/watchlist/{entry_id}/stats")
+async def watchlist_entry_stats(request: Request, entry_id: int) -> dict[str, Any]:
+    if _repo(request).get_watchlist_entry(entry_id) is None:
+        raise HTTPException(status_code=404, detail="Watchlist entry not found")
+    return _repo(request).get_watchlist_keyword_stats(entry_id)
 
 
 @app.post("/api/watchlist/generate", response_model=WatchlistGenerateResponse)
@@ -449,12 +694,360 @@ async def list_stories(
     return StoryListResponse(stories=stories, total=total, page=page, limit=limit)
 
 
+@app.get("/api/stories/export")
+async def export_stories(
+    request: Request,
+    watchlist_id: int | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> StreamingResponse:
+    repo = _repo(request)
+    since = from_date or None
+    # Make to_date inclusive of the full day
+    until: str | None = None
+    if to_date:
+        until = to_date if "T" in to_date else f"{to_date}T23:59:59.999999"
+    stories, _ = repo.list_stories(
+        watchlist_id=watchlist_id,
+        since=since,
+        until=until,
+        limit=10_000,
+        page=1,
+    )
+    watchlist = repo.get_watchlist()
+    name_map = {w.id: w.name for w in watchlist}
+
+    def _rows() -> Iterator[str]:
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["id", "headline", "confidence", "source_count", "trust_score",
+                         "first_seen_at", "updated_at", "matched_topics"])
+        yield buf.getvalue()
+        for story in stories:
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            topics = "|".join(name_map.get(wid, str(wid)) for wid in story.matched_watchlist_ids)
+            writer.writerow([
+                story.id, story.headline, story.confidence, story.source_count,
+                round(story.trust_score, 4), story.first_seen_at, story.updated_at, topics,
+            ])
+            yield buf.getvalue()
+
+    return StreamingResponse(
+        _rows(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=signal-watcher-export.csv"},
+    )
+
+
 @app.get("/api/stories/{story_id}", response_model=StoryWithItems)
 async def get_story(request: Request, story_id: int) -> StoryWithItems:
     story = _repo(request).get_story_with_items(story_id)
     if story is None:
         raise HTTPException(status_code=404, detail="Story not found")
     return story
+
+
+# ── Search ─────────────────────────────────────────────────────────────────────
+
+@app.get("/api/search")
+async def search_stories(
+    request: Request,
+    q: str = "",
+    watchlist_id: int | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    if not q.strip():
+        return {"query": q, "results": [], "total": 0}
+    stories = _repo(request).search_stories(
+        query=q,
+        watchlist_id=watchlist_id,
+        from_date=from_date,
+        to_date=to_date,
+        limit=min(limit, 200),
+    )
+    return {"query": q, "results": [s.model_dump() for s in stories], "total": len(stories)}
+
+
+# ── Tags ───────────────────────────────────────────────────────────────────────
+
+@app.get("/api/tags")
+async def list_all_tags(request: Request) -> dict[str, Any]:
+    return {"tags": _repo(request).list_all_tags()}
+
+
+@app.get("/api/stories/tagged/{tag}")
+async def stories_by_tag(request: Request, tag: str) -> dict[str, Any]:
+    stories = _repo(request).list_stories_by_tag(tag)
+    return {"tag": tag, "stories": [s.model_dump() for s in stories], "total": len(stories)}
+
+
+@app.post("/api/stories/{story_id}/tags", status_code=201)
+async def add_tag(request: Request, story_id: int, body: TagRequest) -> dict[str, Any]:
+    repo = _repo(request)
+    if repo.get_story(story_id) is None:
+        raise HTTPException(status_code=404, detail="Story not found")
+    repo.add_tag(story_id, body.tag)
+    return {"story_id": story_id, "tags": repo.get_tags(story_id)}
+
+
+@app.delete("/api/stories/{story_id}/tags/{tag}", status_code=200)
+async def remove_tag(request: Request, story_id: int, tag: str) -> dict[str, Any]:
+    repo = _repo(request)
+    if repo.get_story(story_id) is None:
+        raise HTTPException(status_code=404, detail="Story not found")
+    repo.remove_tag(story_id, tag)
+    return {"story_id": story_id, "tags": repo.get_tags(story_id)}
+
+
+# ── Intel ──────────────────────────────────────────────────────────────────────
+
+@app.get("/api/intel/activity-heatmap")
+async def intel_activity_heatmap(request: Request, days: int = 7) -> dict[str, Any]:
+    return _repo(request).get_activity_heatmap(days=days)
+
+
+@app.get("/api/intel/story-timeline")
+async def intel_story_timeline(
+    request: Request,
+    hours: int = 168,
+    watchlist_id: int | None = None,
+    limit: int = 80,
+) -> list[dict[str, Any]]:
+    return _repo(request).get_story_timeline(hours=hours, watchlist_id=watchlist_id, limit=limit)
+
+
+@app.get("/api/intel/entity/{name}/enrich", response_model=EntityEnrichment)
+async def intel_entity_enrich(
+    request: Request,
+    name: str,
+    refresh: bool = False,
+) -> EntityEnrichment:
+    repo = _repo(request)
+    cached = repo.get_enrichment(name)
+    stale = True
+    if cached and not refresh:
+        fetched = datetime.fromisoformat(cached["fetched_at"]) if cached.get("fetched_at") else None
+        stale = fetched is None or (datetime.now(UTC) - fetched) > timedelta(hours=24)
+        if not stale:
+            return EntityEnrichment(**cached, is_stale=False)
+
+    # fetch external sources concurrently
+    settings = repo.get_settings()
+    ai_allowed = settings.mode == "ai"
+    wiki, ddg = await asyncio.gather(
+        fetch_wikipedia(name, settings.contact_email),
+        fetch_ddg(name),
+    )
+
+    # pick best image: prefer Wikipedia thumbnail, fallback DDG
+    image = wiki.get("image", "") or ddg.get("image", "")
+    # sanitise image: only allow https URLs
+    if image and not image.startswith("https://"):
+        image = ""
+
+    # generate AI brief only when AI mode is on and a provider is configured
+    ai_brief = ""
+    ai_generated_at = ""
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if ai_allowed and provider is not None:
+        profile = repo.get_entity_profile(name, days=7)
+        story_lines = "\n".join(
+            f"- {s['headline']} ({s['confidence']}, {s['source_count']} sources)"
+            for s in profile["stories"][:8]
+        ) or "No internal stories in the last 7 days."
+        prompt = ENTITY_BRIEF_PROMPT.format(
+            name=name,
+            wiki_summary=wiki.get("summary", "") or "No Wikipedia entry found.",
+            ddg_abstract=ddg.get("abstract", "") or "No DuckDuckGo abstract found.",
+            days=7,
+            story_count=len(profile["stories"]),
+            story_lines=story_lines,
+        )
+        try:
+            raw = await provider.complete(prompt)
+            parsed = parse_entity_brief_response(raw)
+            ai_brief = parsed.get("brief", "")
+            ai_generated_at = datetime.now(UTC).isoformat()
+        except Exception as exc:
+            log.warning("entity brief failed for '%s': %s", name, exc)
+
+    # determine entity type from internal DB
+    entity_type = ""
+    rows = _repo(request).db.execute(
+        "SELECT type FROM story_entities WHERE name = ? LIMIT 1", (name,)
+    ).fetchone()
+    if rows:
+        entity_type = rows["type"]
+
+    repo.save_enrichment(
+        entity_name=name,
+        entity_type=entity_type,
+        wikipedia_title=wiki.get("title", ""),
+        wikipedia_summary=wiki.get("summary", ""),
+        wikipedia_image=image,
+        wikipedia_url=wiki.get("url", ""),
+        ddg_abstract=ddg.get("abstract", ""),
+        ddg_image=ddg.get("image", ""),
+        ai_brief=ai_brief,
+        ai_generated_at=ai_generated_at,
+    )
+
+    return EntityEnrichment(
+        entity_name=name,
+        entity_type=entity_type,
+        wikipedia_title=wiki.get("title", ""),
+        wikipedia_summary=wiki.get("summary", ""),
+        wikipedia_image=image,
+        wikipedia_url=wiki.get("url", ""),
+        ddg_abstract=ddg.get("abstract", ""),
+        ddg_image=ddg.get("image", ""),
+        ai_brief=ai_brief,
+        fetched_at=datetime.now(UTC).isoformat(),
+        ai_generated_at=ai_generated_at,
+        is_stale=stale,
+    )
+
+
+@app.post("/api/intel/search/synthesise", response_model=SearchSynthesisResponse)
+async def intel_search_synthesise(
+    request: Request, body: SearchSynthesisRequest
+) -> SearchSynthesisResponse:
+    settings = _repo(request).get_settings()
+    if settings.mode != "ai":
+        raise HTTPException(status_code=400, detail="AI mode is disabled.")
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if provider is None:
+        raise HTTPException(status_code=400, detail="No AI provider configured.")
+
+    repo = _repo(request)
+    stories = [repo.get_story(sid) for sid in body.story_ids[:10] if repo.get_story(sid)]
+    if not stories:
+        raise HTTPException(status_code=422, detail="No matching stories found.")
+
+    story_lines = "\n".join(
+        f"- {s.headline} ({s.confidence}, {s.source_count} sources)"
+        for s in stories
+    )
+    prompt = SEARCH_SYNTHESIS_PROMPT.format(
+        query=body.query,
+        story_count=len(stories),
+        stories=story_lines,
+    )
+    try:
+        raw = await provider.complete(prompt)
+        synthesis = parse_search_synthesis(raw)
+    except Exception as exc:
+        log.warning("search synthesis failed: %s", exc)
+        raise HTTPException(status_code=500, detail="AI synthesis failed.")
+
+    return SearchSynthesisResponse(synthesis=synthesis, story_count=len(stories))
+
+
+@app.get("/api/intel/entity/{name}")
+async def intel_entity_profile(request: Request, name: str, days: int = 30) -> dict[str, Any]:
+    return _repo(request).get_entity_profile(name=name, days=days)
+
+
+@app.get("/api/intel/entity-graph")
+async def entity_graph(
+    request: Request,
+    days: int = 7,
+    min_cooccur: int = 2,
+    watchlist_id: int | None = None,
+    max_nodes: int = 60,
+) -> dict[str, Any]:
+    return _repo(request).get_entity_graph(
+        days=days,
+        min_cooccur=min_cooccur,
+        watchlist_id=watchlist_id,
+        max_nodes=max_nodes,
+    )
+
+
+@app.post("/api/intel/sitrep", response_model=SitrepResponse)
+async def intel_sitrep(request: Request, body: SitrepRequest) -> SitrepResponse:
+    settings = _repo(request).get_settings()
+    if settings.mode != "ai":
+        raise HTTPException(status_code=400, detail="AI mode is disabled.")
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if provider is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No API key configured for provider '{settings.ai_provider}'. Add it to backend/.env.",
+        )
+
+    repo = _repo(request)
+    stories = repo.get_story_timeline(hours=body.days * 24, watchlist_id=body.watchlist_id, limit=30)
+    if not stories:
+        raise HTTPException(status_code=422, detail="No stories in this window to summarise.")
+
+    shown = min(10, len(stories))
+    story_lines = "\n".join(
+        f"- {s['headline']} ({s['confidence']}, {s['source_count']} sources)"
+        for s in stories[:shown]
+    )
+
+    # aggregate top entities
+    entity_counts: dict[str, int] = {}
+    for s in stories:
+        for ent in repo.get_story_entities(s["id"]):
+            entity_counts[ent["name"]] = entity_counts.get(ent["name"], 0) + 1
+    top_entities = sorted(entity_counts, key=lambda k: -entity_counts[k])[:15]
+    entities_text = ", ".join(top_entities) if top_entities else "none identified"
+
+    topic_clause = ""
+    if body.watchlist_id is not None:
+        entries = [e for e in repo.get_watchlist_enabled() if e.id == body.watchlist_id]
+        if entries:
+            topic_clause = f" on topic '{entries[0].name}'"
+
+    prompt = SITREP_PROMPT.format(
+        days=body.days,
+        topic_clause=topic_clause,
+        story_count=len(stories),
+        shown=shown,
+        stories=story_lines,
+        entities=entities_text,
+    )
+
+    try:
+        raw = await provider.complete(prompt)
+        data = parse_sitrep_response(raw)
+    except Exception as exc:
+        log.warning("sitrep generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail="AI generation failed — check provider configuration.")
+
+    return SitrepResponse(
+        situation=data.get("situation", ""),
+        key_developments=data.get("key_developments", []),
+        key_entities=data.get("key_entities", []),
+        confidence_assessment=data.get("confidence_assessment", ""),
+        gaps=data.get("gaps", ""),
+        recommended_focus=data.get("recommended_focus", ""),
+        story_count=len(stories),
+        generated_at=datetime.now(UTC).isoformat(),
+    )
 
 
 # ── Digest ─────────────────────────────────────────────────────────────────────
@@ -610,6 +1203,18 @@ async def update_settings(request: Request, body: AppSettings) -> AppSettings:
     return body
 
 
+@app.patch("/api/settings/mode")
+async def patch_mode(request: Request, body: dict[str, str]) -> dict[str, str]:
+    mode = body.get("mode", "")
+    if mode not in ("standard", "ai"):
+        raise HTTPException(status_code=400, detail="mode must be 'standard' or 'ai'")
+    repo = _repo(request)
+    settings = repo.get_settings()
+    settings.mode = mode
+    repo.save_settings(settings)
+    return {"mode": mode}
+
+
 @app.get("/api/settings/ai-status")
 async def ai_status() -> dict[str, bool]:
     return {
@@ -651,6 +1256,141 @@ async def test_ai_connection(request: Request) -> dict[str, str]:
         return {"response": response}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# ── Admin ──────────────────────────────────────────────────────────────────────
+
+def _require_admin_token(x_admin_token: str = Header(default="", alias="x-admin-token")) -> None:
+    if not config.admin_password:
+        raise HTTPException(status_code=503, detail="Admin password not configured")
+    if not hmac.compare_digest(x_admin_token, config.admin_password):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+@app.post("/api/admin/auth")
+async def admin_auth(body: AdminAuthRequest) -> dict[str, bool]:
+    if not config.admin_password:
+        raise HTTPException(status_code=503, detail="Admin password not configured")
+    if not hmac.compare_digest(body.password, config.admin_password):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return {"ok": True}
+
+
+@app.get("/api/admin/status")
+async def admin_status(
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    db = repo.db
+    story_count: int = db.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
+    item_count: int = db.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+    since_24h = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
+    items_last_24h: int = db.execute(
+        "SELECT COUNT(*) FROM items WHERE seen_at >= ?", (since_24h,)
+    ).fetchone()[0]
+    db_size_bytes = 0
+    try:
+        db_size_bytes = os.path.getsize(config.db_path)
+    except OSError:
+        pass
+    uptime_seconds = int((datetime.now(UTC) - _app_start_time).total_seconds())
+    collector_states = {
+        src_id: (
+            "running"
+            if src_id in _collector_tasks_by_id and not _collector_tasks_by_id[src_id].done()
+            else "stopped"
+        )
+        for src_id in _health_registry
+    }
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "story_count": story_count,
+        "item_count": item_count,
+        "items_last_24h": items_last_24h,
+        "db_size_bytes": db_size_bytes,
+        "uptime_seconds": uptime_seconds,
+        "collector_states": collector_states,
+    }
+
+
+@app.get("/api/admin/webhooks")
+async def admin_webhooks(
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, str]:
+    repo = _repo(request)
+    return {t: repo.get_slack_webhook(t) for t in ("breaking", "digest", "cold_story", "trend", "silence")}
+
+
+@app.put("/api/admin/webhooks/{alert_type}")
+async def admin_set_webhook(
+    alert_type: str,
+    body: WebhookUrlBody,
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, str]:
+    if alert_type not in _VALID_ALERT_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unknown alert type '{alert_type}'")
+    _repo(request).set_slack_webhook(alert_type, body.url)
+    return {"ok": "true"}
+
+
+@app.post("/api/admin/webhooks/test/{alert_type}")
+async def admin_test_webhook(
+    alert_type: str,
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, str]:
+    if alert_type not in _VALID_ALERT_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unknown alert type '{alert_type}'")
+    url = _repo(request).get_slack_webhook(alert_type) or config.slack_webhook_url
+    if not url:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No webhook URL configured for alert type '{alert_type}'",
+        )
+    try:
+        await _post_slack(url, f"Signal Watcher test — {alert_type} webhook is working")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Webhook delivery failed: {type(exc).__name__}") from exc
+    return {"ok": "true"}
+
+
+@app.post("/api/admin/collectors/pause")
+async def admin_collectors_pause(_: None = Depends(_require_admin_token)) -> dict[str, Any]:
+    paused = []
+    for src_id, task in list(_collector_tasks_by_id.items()):
+        task.cancel()
+        _paused_collector_source_ids.add(src_id)
+        paused.append(src_id)
+    _collector_tasks_by_id.clear()
+    return {"paused": paused}
+
+
+@app.post("/api/admin/collectors/resume")
+async def admin_collectors_resume(
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, Any]:
+    settings = _repo(request).get_settings()
+    resumed = []
+    for src_id in list(_paused_collector_source_ids):
+        task = await start_collector(src_id, settings, _pipeline(request), _repo(request))
+        if task is not None:
+            _collector_tasks_by_id[src_id] = task
+            resumed.append(src_id)
+    _paused_collector_source_ids.clear()
+    return {"resumed": resumed}
+
+
+@app.post("/api/admin/classifier/clear-all")
+async def admin_classifier_clear_all(
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, bool]:
+    _repo(request).clear_all_classifier_cache()
+    return {"ok": True}
 
 
 # ── Demo / test injection ──────────────────────────────────────────────────────

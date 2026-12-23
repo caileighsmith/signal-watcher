@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 17
 
 _conn: sqlite3.Connection | None = None
 
@@ -32,14 +32,15 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         );
 
         CREATE TABLE IF NOT EXISTS watchlist (
-            id           INTEGER PRIMARY KEY AUTOINCREMENT,
-            name         TEXT    NOT NULL,
-            keywords     TEXT    NOT NULL DEFAULT '[]',
-            must_include TEXT    NOT NULL DEFAULT '[]',
-            exclude      TEXT    NOT NULL DEFAULT '[]',
-            enabled      INTEGER NOT NULL DEFAULT 1,
-            created_at   TEXT    NOT NULL,
-            custom_feeds TEXT    NOT NULL DEFAULT '[]'
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            name          TEXT    NOT NULL,
+            keywords      TEXT    NOT NULL DEFAULT '[]',
+            must_include  TEXT    NOT NULL DEFAULT '[]',
+            exclude       TEXT    NOT NULL DEFAULT '[]',
+            enabled       INTEGER NOT NULL DEFAULT 1,
+            created_at    TEXT    NOT NULL,
+            custom_feeds  TEXT    NOT NULL DEFAULT '[]',
+            slack_channel TEXT    NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS stories (
@@ -52,7 +53,10 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             matched_watchlist_ids TEXT NOT NULL DEFAULT '[]',
             classifier_cache        TEXT,
             classifier_source_count INTEGER,
-            trust_score             REAL    NOT NULL DEFAULT 0
+            trust_score             REAL    NOT NULL DEFAULT 0,
+            slack_thread_ts         TEXT,
+            is_embargo_release      INTEGER NOT NULL DEFAULT 0,
+            source_diversity        REAL    NOT NULL DEFAULT 1
         );
 
         CREATE INDEX IF NOT EXISTS idx_stories_updated_at ON stories(updated_at);
@@ -98,11 +102,45 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         );
 
         CREATE INDEX IF NOT EXISTS idx_story_events_story_id ON story_events(story_id);
+
+        CREATE TABLE IF NOT EXISTS slack_webhooks (
+            alert_type TEXT PRIMARY KEY,
+            url        TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS story_tags (
+            story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+            tag      TEXT    NOT NULL,
+            created_at TEXT  NOT NULL,
+            PRIMARY KEY (story_id, tag)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_story_tags_story_id ON story_tags(story_id);
+        CREATE INDEX IF NOT EXISTS idx_story_tags_tag ON story_tags(tag);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS stories_fts USING fts5(
+            headline,
+            content='stories',
+            content_rowid='id'
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
+            title,
+            text,
+            content='items',
+            content_rowid='rowid'
+        );
     """)
     # Seed version if table is empty
     cur = conn.execute("SELECT COUNT(*) FROM schema_version")
     if cur.fetchone()[0] == 0:
         conn.execute("INSERT INTO schema_version VALUES (?)", (0,))
+    # Seed slack_webhooks rows for fresh databases
+    for _alert_type in ("breaking", "digest", "cold_story", "trend", "silence"):
+        conn.execute(
+            "INSERT OR IGNORE INTO slack_webhooks (alert_type, url) VALUES (?, '')",
+            (_alert_type,),
+        )
     conn.commit()
 
 
@@ -196,6 +234,140 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 9")
         conn.commit()
         version = 9
+
+    if version < 10:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(watchlist)").fetchall()}
+        if "slack_channel" not in existing:
+            conn.execute(
+                "ALTER TABLE watchlist ADD COLUMN slack_channel TEXT NOT NULL DEFAULT ''"
+            )
+        conn.execute("UPDATE schema_version SET version = 10")
+        conn.commit()
+        version = 10
+
+    if version < 11:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(stories)").fetchall()}
+        if "slack_thread_ts" not in existing:
+            conn.execute("ALTER TABLE stories ADD COLUMN slack_thread_ts TEXT")
+        conn.execute("UPDATE schema_version SET version = 11")
+        conn.commit()
+        version = 11
+
+    if version < 12:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(stories)").fetchall()}
+        if "is_embargo_release" not in existing:
+            conn.execute(
+                "ALTER TABLE stories ADD COLUMN is_embargo_release INTEGER NOT NULL DEFAULT 0"
+            )
+        conn.execute("UPDATE schema_version SET version = 12")
+        conn.commit()
+        version = 12
+
+    if version < 13:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(stories)").fetchall()}
+        if "source_diversity" not in existing:
+            conn.execute(
+                "ALTER TABLE stories ADD COLUMN source_diversity REAL NOT NULL DEFAULT 1"
+            )
+        conn.execute("UPDATE schema_version SET version = 13")
+        conn.commit()
+        version = 13
+
+    if version < 14:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS slack_webhooks (
+                alert_type TEXT PRIMARY KEY,
+                url        TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        for alert_type in ("breaking", "digest", "cold_story", "trend", "silence"):
+            conn.execute(
+                "INSERT OR IGNORE INTO slack_webhooks (alert_type, url) VALUES (?, '')",
+                (alert_type,),
+            )
+        conn.execute("UPDATE schema_version SET version = 14")
+        conn.commit()
+        version = 14
+
+    if version < 15:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS story_tags (
+                story_id   INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+                tag        TEXT    NOT NULL,
+                created_at TEXT    NOT NULL,
+                PRIMARY KEY (story_id, tag)
+            )
+        """)
+        for idx_name, idx_sql in [
+            ("idx_story_tags_story_id", "CREATE INDEX IF NOT EXISTS idx_story_tags_story_id ON story_tags(story_id)"),
+            ("idx_story_tags_tag", "CREATE INDEX IF NOT EXISTS idx_story_tags_tag ON story_tags(tag)"),
+        ]:
+            existing_idx = {row[1] for row in conn.execute("PRAGMA index_list(story_tags)").fetchall()}
+            if idx_name not in existing_idx:
+                conn.execute(idx_sql)
+        conn.execute("UPDATE schema_version SET version = 15")
+        conn.commit()
+        version = 15
+
+    if version < 16:
+        conn.executescript("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS stories_fts USING fts5(
+                headline,
+                content='stories',
+                content_rowid='id'
+            );
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
+                title,
+                text,
+                content='items',
+                content_rowid='rowid'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS stories_fts_insert AFTER INSERT ON stories BEGIN
+                INSERT INTO stories_fts(rowid, headline) VALUES (new.id, new.headline);
+            END;
+            CREATE TRIGGER IF NOT EXISTS stories_fts_update AFTER UPDATE ON stories BEGIN
+                INSERT INTO stories_fts(stories_fts, rowid, headline) VALUES ('delete', old.id, old.headline);
+                INSERT INTO stories_fts(rowid, headline) VALUES (new.id, new.headline);
+            END;
+            CREATE TRIGGER IF NOT EXISTS stories_fts_delete AFTER DELETE ON stories BEGIN
+                INSERT INTO stories_fts(stories_fts, rowid, headline) VALUES ('delete', old.id, old.headline);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS items_fts_insert AFTER INSERT ON items BEGIN
+                INSERT INTO items_fts(rowid, title, text) VALUES (new.rowid, new.title, COALESCE(new.text, ''));
+            END;
+            CREATE TRIGGER IF NOT EXISTS items_fts_delete AFTER DELETE ON items BEGIN
+                INSERT INTO items_fts(items_fts, rowid, title, text) VALUES ('delete', old.rowid, old.title, COALESCE(old.text, ''));
+            END;
+        """)
+        # Backfill existing data into FTS tables
+        conn.execute("INSERT INTO stories_fts(rowid, headline) SELECT id, headline FROM stories")
+        conn.execute("INSERT INTO items_fts(rowid, title, text) SELECT rowid, title, COALESCE(text, '') FROM items")
+        conn.execute("UPDATE schema_version SET version = 16")
+        conn.commit()
+        version = 16
+
+    if version < 17:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS entity_enrichments (
+                entity_name       TEXT    PRIMARY KEY,
+                entity_type       TEXT    NOT NULL DEFAULT '',
+                wikipedia_title   TEXT    NOT NULL DEFAULT '',
+                wikipedia_summary TEXT    NOT NULL DEFAULT '',
+                wikipedia_image   TEXT    NOT NULL DEFAULT '',
+                wikipedia_url     TEXT    NOT NULL DEFAULT '',
+                ddg_abstract      TEXT    NOT NULL DEFAULT '',
+                ddg_image         TEXT    NOT NULL DEFAULT '',
+                ai_brief          TEXT    NOT NULL DEFAULT '',
+                fetched_at        TEXT    NOT NULL DEFAULT '',
+                ai_generated_at   TEXT    NOT NULL DEFAULT ''
+            );
+        """)
+        conn.execute("UPDATE schema_version SET version = 17")
+        conn.commit()
+        version = 17
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

@@ -9,6 +9,20 @@ Local-only news/social monitoring app. Surfaces free public data sources matchin
 - **Network binding**: Both servers bind to `127.0.0.1` only in local dev. In Docker, containers bind to `0.0.0.0` internally but ports are published to `127.0.0.1` on the host only.
 - **Frontend/backend split**: The browser only ever talks to the Next.js server. Next.js rewrites `/api/*` → backend server-side. No cross-origin fetch from the browser.
 
+## AI mode guard (never skip this)
+
+The app has a user-controlled AI killswitch. `AppSettings.mode` is either `"standard"` (AI off) or `"ai"` (AI on). **Every backend endpoint that calls an LLM, generates a brief, synthesises text, or classifies content MUST check this before doing anything AI-related:**
+
+```python
+settings = _repo(request).get_settings()
+if settings.mode != "ai":
+    raise HTTPException(status_code=400, detail="AI mode is disabled.")
+```
+
+For endpoints that do useful non-AI work alongside AI work (e.g. entity enrichment fetches Wikipedia regardless), skip only the AI call — don't block the whole endpoint. The frontend checks `useAI().aiEnabled` from `AIContext` before firing AI-only endpoints, so it won't even make the request when AI is off. The backend guard is the authoritative enforcement layer.
+
+Endpoints currently guarded: `/api/intel/search/synthesise`, `/api/intel/sitrep`, `/api/intel/entity/{name}/enrich` (AI brief section only), and the classification pipeline in the collector loop.
+
 ## Stack
 
 **Backend**: Python 3.12, FastAPI, SQLite (`sqlite3` stdlib — no ORM), Pydantic v2, `sse-starlette`, `websockets`, `httpx`, `feedparser`. Managed with `uv`.
@@ -58,4 +72,5 @@ docker compose up --build   # Docker
 ## What's pending
 
 - Playwright e2e test
-- AI classifier is opt-in (set mode=ai in Settings); Anthropic and OpenAI providers are stubs
+- Anthropic and OpenAI providers are stubs (Gemini is the working provider)
+- Reddit collector built but disabled — needs reddit.com/prefs/apps registration

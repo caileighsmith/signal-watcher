@@ -24,12 +24,13 @@ log = logging.getLogger(__name__)
 # ── Output schema ──────────────────────────────────────────────────────────────
 
 class ClassifyResultDict:
-    def __init__(self, relevant: bool, intent: str, credibility: str, reason: str, entities: list[dict] | None = None) -> None:
+    def __init__(self, relevant: bool, intent: str, credibility: str, reason: str, entities: list[dict] | None = None, key_quote: str | None = None) -> None:
         self.relevant = relevant
         self.intent = intent
         self.credibility = credibility
         self.reason = reason
         self.entities: list[dict] = entities or []
+        self.key_quote = key_quote
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -38,6 +39,7 @@ class ClassifyResultDict:
             "credibility": self.credibility,
             "reason": self.reason,
             "entities": self.entities,
+            "key_quote": self.key_quote,
         }
 
 
@@ -115,7 +117,8 @@ Classify this story and respond with ONLY valid JSON in this exact shape:
   "intent": "breaking" | "analysis" | "rumor" | "noise",
   "credibility": "high" | "medium" | "low",
   "reason": "one sentence explanation",
-  "entities": [{{"name": "entity name", "type": "person|org|place"}}]
+  "entities": [{{"name": "entity name", "type": "person|org|place"}}],
+  "key_quote": "the single most newsworthy direct quote from the body, or null if none"
 }}
 
 Rules:
@@ -123,6 +126,7 @@ Rules:
 - intent=noise if only tangentially related
 - credibility=high requires multiple independent non-social sources
 - entities: extract named people, organisations, and places mentioned; use type "person", "org", or "place"
+- key_quote: a verbatim direct quote from the body excerpt (not a paraphrase); null if no direct quote is present
 - Never include anything outside the JSON object
 """
 
@@ -155,12 +159,15 @@ class AIClassifier:
             data = json.loads(raw)
             raw_entities = data.get("entities", [])
             entities = [e for e in raw_entities if isinstance(e, dict)]
+            raw_quote = data.get("key_quote")
+            key_quote = str(raw_quote) if raw_quote is not None and str(raw_quote).strip() else None
             return ClassifyResultDict(
                 relevant=bool(data.get("relevant", True)),
                 intent=str(data.get("intent", "")),
                 credibility=str(data.get("credibility", "")),
                 reason=str(data.get("reason", "")),
                 entities=entities,
+                key_quote=key_quote,
             )
         except Exception as exc:
             log.warning("classify error: %s", exc)
@@ -252,3 +259,95 @@ def parse_digest_response(raw: str) -> str:
     raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     data = json.loads(raw)
     return str(data.get("summary", ""))
+
+
+# ── Sitrep ─────────────────────────────────────────────────────────────────────
+
+SITREP_PROMPT = """\
+You are an OSINT analyst. Generate a structured situation report (sitrep) based on the following \
+intelligence collected over the last {days} days{topic_clause}.
+
+STORIES ({story_count} total, top {shown} shown by source count):
+{stories}
+
+TOP ENTITIES MENTIONED:
+{entities}
+
+Produce a concise sitrep. Respond with ONLY valid JSON in this exact shape:
+{{
+  "situation": "2-4 sentence overview of the current situation",
+  "key_developments": ["brief point 1", "brief point 2", "brief point 3"],
+  "key_entities": ["entity1", "entity2"],
+  "confidence_assessment": "1 sentence assessing reliability and coverage of sources",
+  "gaps": "1 sentence on what is unknown or unverified",
+  "recommended_focus": "1 sentence on what to monitor next"
+}}
+
+Be factual and concise. Do not speculate beyond the evidence.
+Never include anything outside the JSON object.
+"""
+
+
+def parse_sitrep_response(raw: str) -> dict:
+    raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    return dict(json.loads(raw))
+
+
+# ── Entity enrichment brief ────────────────────────────────────────────────────
+
+ENTITY_BRIEF_PROMPT = """\
+You are an OSINT analyst. Write a concise intelligence brief for the entity "{name}".
+
+BACKGROUND — Wikipedia:
+{wiki_summary}
+
+BACKGROUND — DuckDuckGo:
+{ddg_abstract}
+
+INTERNAL INTELLIGENCE — last {days} days ({story_count} stories):
+{story_lines}
+
+Write a brief that:
+1. Opens with who/what this entity is (1 sentence)
+2. Summarises the most significant recent developments from the internal intel (1-3 sentences)
+3. Notes any tensions, patterns or watch-points from the data (1 sentence)
+
+If internal intelligence is sparse, focus on the background context and note the gap.
+
+Respond with ONLY valid JSON in this exact shape:
+{{
+  "brief": "3-5 sentences here",
+  "entity_type_inferred": "person | org | place | other"
+}}
+Never include anything outside the JSON object.
+"""
+
+
+def parse_entity_brief_response(raw: str) -> dict:
+    raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    return dict(json.loads(raw))
+
+
+# ── Search synthesis ───────────────────────────────────────────────────────────
+
+SEARCH_SYNTHESIS_PROMPT = """\
+You are an OSINT analyst. The user searched for "{query}" in an intelligence database and found \
+{story_count} matching stories.
+
+TOP MATCHING STORIES:
+{stories}
+
+Write a 2-3 sentence synthesis of what the collected intelligence says about "{query}".
+Be factual. Only reference what is in the stories above. Do not speculate.
+
+Respond with ONLY valid JSON in this exact shape:
+{{
+  "synthesis": "2-3 sentence synthesis here"
+}}
+Never include anything outside the JSON object.
+"""
+
+
+def parse_search_synthesis(raw: str) -> str:
+    raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    return str(json.loads(raw).get("synthesis", ""))

@@ -7,6 +7,8 @@ import type {
   WatchlistCreate,
   WatchlistEntry,
   WatchlistGenerateResponse,
+  WatchlistStats,
+  WatchlistTemperature,
 } from "./types";
 
 // Relative path — Next.js rewrites /api/* → backend (see next.config.ts).
@@ -51,15 +53,21 @@ export const api = {
       return get<StoryListResponse>(`/api/stories${qs}`);
     },
     get: (id: number) => get<StoryWithItems>(`/api/stories/${id}`),
+    exportUrl: (params: Record<string, string>) => {
+      const qs = new URLSearchParams(params).toString();
+      return `/api/stories/export${qs ? "?" + qs : ""}`;
+    },
   },
   watchlist: {
     list: () => get<WatchlistEntry[]>("/api/watchlist"),
+    temperature: () => get<WatchlistTemperature[]>("/api/watchlist/temperature"),
     create: (body: WatchlistCreate) => post<WatchlistEntry>("/api/watchlist", body),
     update: (id: number, body: Partial<WatchlistCreate & { enabled: boolean }>) =>
       put<WatchlistEntry>(`/api/watchlist/${id}`, body),
     delete: (id: number) => del(`/api/watchlist/${id}`),
     generate: (body: { description: string }) =>
       post<WatchlistGenerateResponse>("/api/watchlist/generate", body),
+    stats: (id: number) => get<WatchlistStats>(`/api/watchlist/${id}/stats`),
   },
   sources: {
     list: () => get<SourceHealth[]>("/api/sources"),

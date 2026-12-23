@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 
-import type { WatchlistEntry } from "@/lib/types";
+import type { WatchlistEntry, WatchlistStats } from "@/lib/types";
 import { api } from "@/lib/api";
 
 function parseKeywords(raw: string): string[] {
@@ -9,6 +9,38 @@ function parseKeywords(raw: string): string[] {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function KeywordStats({
+  keywords,
+  stats,
+}: {
+  keywords: string[];
+  stats: WatchlistStats;
+}) {
+  return (
+    <div className="mt-3 border-t border-zinc-800 pt-3">
+      <div className="mb-1 text-xs text-zinc-500">
+        keyword hits (7d) · {stats.total_stories_7d} stories · {stats.total_items_7d} items
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {keywords.map((kw) => {
+          const count = stats.keyword_counts[kw] ?? 0;
+          return (
+            <span
+              key={kw}
+              className={`text-xs ${count === 0 ? "text-red-800" : "text-zinc-300"}`}
+            >
+              {kw}
+              <span className={`ml-1 font-mono ${count === 0 ? "text-red-700" : "text-zinc-500"}`}>
+                {count}
+              </span>
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function EntryRow({
@@ -20,13 +52,39 @@ function EntryRow({
   onDelete: (id: number) => void;
   onToggle: (id: number, enabled: boolean) => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const [stats, setStats] = useState<WatchlistStats | null>(null);
+  const [loadingStats, setLoadingStats] = useState(false);
+
+  async function handleExpand() {
+    if (!expanded && stats === null) {
+      setLoadingStats(true);
+      try {
+        const data = await api.watchlist.stats(entry.id);
+        setStats(data);
+      } catch {
+        // ignore — stats panel stays hidden
+      } finally {
+        setLoadingStats(false);
+      }
+    }
+    setExpanded((v) => !v);
+  }
+
   return (
     <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
       <div className="flex items-start justify-between gap-2">
-        <div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleExpand}
+            className="text-zinc-500 hover:text-zinc-300 text-xs leading-none"
+            aria-label={expanded ? "Collapse" : "Expand"}
+          >
+            {expanded ? "▾" : "▸"}
+          </button>
           <span className="font-medium text-zinc-100">{entry.name}</span>
           {!entry.enabled && (
-            <span className="ml-2 rounded bg-zinc-700 px-1.5 py-0.5 text-xs text-zinc-400">
+            <span className="rounded bg-zinc-700 px-1.5 py-0.5 text-xs text-zinc-400">
               disabled
             </span>
           )}
@@ -70,7 +128,23 @@ function EntryRow({
             {entry.custom_feeds.join(", ")}
           </div>
         )}
+        {entry.slack_channel && (
+          <div>
+            <span className="text-zinc-500">slack channel: </span>
+            {entry.slack_channel}
+          </div>
+        )}
       </div>
+      {expanded && (
+        <div>
+          {loadingStats && (
+            <p className="mt-3 text-xs text-zinc-500">Loading stats…</p>
+          )}
+          {!loadingStats && stats && (
+            <KeywordStats keywords={entry.keywords} stats={stats} />
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -82,6 +156,7 @@ export default function WatchlistPage() {
   const [mustInclude, setMustInclude] = useState("");
   const [exclude, setExclude] = useState("");
   const [customFeeds, setCustomFeeds] = useState("");
+  const [slackChannel, setSlackChannel] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [showGenerate, setShowGenerate] = useState(false);
@@ -127,6 +202,7 @@ export default function WatchlistPage() {
         must_include: parseKeywords(mustInclude),
         exclude: parseKeywords(exclude),
         custom_feeds: customFeeds.split("\n").map((s) => s.trim()).filter(Boolean),
+        slack_channel: slackChannel.trim(),
       });
       setEntries((prev) => [...prev, created]);
       setName("");
@@ -134,6 +210,7 @@ export default function WatchlistPage() {
       setMustInclude("");
       setExclude("");
       setCustomFeeds("");
+      setSlackChannel("");
     } catch (err) {
       setFormError(String(err));
     } finally {
@@ -232,6 +309,17 @@ export default function WatchlistPage() {
             placeholder="https://example.com/feed.xml"
             rows={3}
             className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600 resize-y"
+          />
+        </div>
+        <div>
+          <label className="block text-xs text-zinc-400 mb-1">
+            Slack channel <span className="text-zinc-600">(optional)</span>
+          </label>
+          <input
+            value={slackChannel}
+            onChange={(e) => setSlackChannel(e.target.value)}
+            placeholder="#signal-topic"
+            className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
           />
         </div>
         {/* Reddit subreddits field — hidden until OAuth credentials are configured */}
