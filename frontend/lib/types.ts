@@ -60,6 +60,7 @@ export interface StoryResponse {
   classifier_result: ClassifierResult | null;
   trust_score: number;
   entities: StoryEntity[];
+  is_embargo_release: boolean;
 }
 
 export interface StoryEvent {

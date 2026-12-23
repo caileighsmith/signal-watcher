@@ -117,6 +117,7 @@ def _row_to_story(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> S
         classifier_source_count=row["classifier_source_count"],
         trust_score=row["trust_score"],
         entities=entities,
+        is_embargo_release=bool(row["is_embargo_release"]),
     )
 
 
@@ -484,6 +485,34 @@ class Repository:
             (story_id,),
         ).fetchone()
         return row["slack_thread_ts"] if row else None
+
+    def check_embargo(self, story_id: int) -> bool:
+        """Returns True if 5+ items on the story have published_at within a 90-second window."""
+        rows = self.db.execute(
+            "SELECT published_at FROM items WHERE story_id = ? AND published_at IS NOT NULL ORDER BY published_at",
+            (story_id,),
+        ).fetchall()
+        if len(rows) < 5:
+            return False
+        timestamps: list[datetime] = []
+        for row in rows:
+            try:
+                timestamps.append(datetime.fromisoformat(row["published_at"].replace("Z", "+00:00")))
+            except (ValueError, AttributeError):
+                continue
+        if len(timestamps) < 5:
+            return False
+        for i in range(len(timestamps) - 4):
+            if (timestamps[i + 4] - timestamps[i]).total_seconds() <= 90:
+                return True
+        return False
+
+    def set_embargo_flag(self, story_id: int, value: bool) -> None:
+        self.db.execute(
+            "UPDATE stories SET is_embargo_release = ? WHERE id = ?",
+            (int(value), story_id),
+        )
+        self.db.commit()
 
     def get_top_stories_for_watchlist(self, watchlist_id: int, since_iso: str, limit: int = 5) -> list[StoryResponse]:
         rows = self.db.execute(

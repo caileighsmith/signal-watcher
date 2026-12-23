@@ -164,6 +164,11 @@ export function StoryCard({
             {entryNames}
           </span>
         )}
+        {story.is_embargo_release && (
+          <span className="rounded bg-zinc-700 px-2 py-0.5 text-xs text-zinc-300">
+            coordinated release
+          </span>
+        )}
         <span className="ml-auto text-xs text-zinc-500">{timeAgo(story.updated_at)}</span>
       </div>
 

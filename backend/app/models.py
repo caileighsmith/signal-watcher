@@ -86,6 +86,7 @@ class StoryResponse(BaseModel):
     classifier_source_count: int | None = None
     trust_score: float = 0.0
     entities: list[dict] = []
+    is_embargo_release: bool = False
 
 
 class StoryWithItems(StoryResponse):
