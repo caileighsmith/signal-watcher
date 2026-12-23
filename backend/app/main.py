@@ -87,7 +87,7 @@ async def start_collector(
         collector = RSSNewsCollector(pipeline, health)
         feeds: list[dict[str, str]] = rss_cfg.get("feeds", [])
         task = asyncio.create_task(
-            collector.run(feeds, health.poll_interval),
+            collector.run(feeds, health.poll_interval, repo=repo),
             name="rss_news_collector",
         )
         log.info("RSS news collector started, %d feeds, interval=%ds", len(feeds), health.poll_interval)
@@ -248,6 +248,7 @@ async def create_watchlist_entry(request: Request, body: WatchlistCreate) -> Wat
         must_include=body.must_include,
         exclude=body.exclude,
         enabled=body.enabled,
+        custom_feeds=body.custom_feeds,
     )
 
 

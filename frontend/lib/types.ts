@@ -6,6 +6,7 @@ export interface WatchlistEntry {
   exclude: string[];
   enabled: boolean;
   created_at: string;
+  custom_feeds: string[];
 }
 
 export interface WatchlistCreate {
@@ -14,6 +15,7 @@ export interface WatchlistCreate {
   must_include?: string[];
   exclude?: string[];
   enabled?: boolean;
+  custom_feeds?: string[];
 }
 
 export interface ItemResponse {

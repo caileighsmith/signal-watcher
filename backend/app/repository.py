@@ -86,6 +86,7 @@ def _row_to_watchlist(row: sqlite3.Row) -> WatchlistEntry:
         exclude=json.loads(row["exclude"]),
         enabled=bool(row["enabled"]),
         created_at=row["created_at"],
+        custom_feeds=json.loads(row["custom_feeds"]),
     )
 
 
@@ -167,12 +168,13 @@ class Repository:
         must_include: list[str],
         exclude: list[str],
         enabled: bool,
+        custom_feeds: list[str] | None = None,
     ) -> WatchlistEntry:
         cur = self.db.execute(
-            """INSERT INTO watchlist (name, keywords, must_include, exclude, enabled, created_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO watchlist (name, keywords, must_include, exclude, enabled, created_at, custom_feeds)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (name, json.dumps(keywords), json.dumps(must_include), json.dumps(exclude),
-             int(enabled), _now_iso()),
+             int(enabled), _now_iso(), json.dumps(custom_feeds or [])),
         )
         self.db.commit()
         entry = self.get_watchlist_entry(cur.lastrowid)  # type: ignore[arg-type]
@@ -188,6 +190,7 @@ class Repository:
             "must_include": "must_include",
             "exclude": "exclude",
             "enabled": "enabled",
+            "custom_feeds": "custom_feeds",
         }
         sets, params = [], []
         for k, v in fields.items():

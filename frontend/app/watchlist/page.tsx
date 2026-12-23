@@ -64,6 +64,12 @@ function EntryRow({
             {entry.exclude.join(", ")}
           </div>
         )}
+        {entry.custom_feeds.length > 0 && (
+          <div>
+            <span className="text-zinc-500">custom feeds: </span>
+            {entry.custom_feeds.join(", ")}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -75,6 +81,7 @@ export default function WatchlistPage() {
   const [keywords, setKeywords] = useState("");
   const [mustInclude, setMustInclude] = useState("");
   const [exclude, setExclude] = useState("");
+  const [customFeeds, setCustomFeeds] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -97,12 +104,14 @@ export default function WatchlistPage() {
         keywords: kws,
         must_include: parseKeywords(mustInclude),
         exclude: parseKeywords(exclude),
+        custom_feeds: customFeeds.split("\n").map((s) => s.trim()).filter(Boolean),
       });
       setEntries((prev) => [...prev, created]);
       setName("");
       setKeywords("");
       setMustInclude("");
       setExclude("");
+      setCustomFeeds("");
     } catch (err) {
       setFormError(String(err));
     } finally {
@@ -147,6 +156,18 @@ export default function WatchlistPage() {
             onChange={(e) => setKeywords(e.target.value)}
             placeholder="federal reserve, FOMC, rate hike"
             className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
+          />
+        </div>
+        <div>
+          <label className="block text-xs text-zinc-400 mb-1">
+            Custom RSS feeds <span className="text-zinc-600">(optional, one URL per line)</span>
+          </label>
+          <textarea
+            value={customFeeds}
+            onChange={(e) => setCustomFeeds(e.target.value)}
+            placeholder="https://example.com/feed.xml"
+            rows={3}
+            className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600 resize-y"
           />
         </div>
         {/* Reddit subreddits field — hidden until OAuth credentials are configured */}

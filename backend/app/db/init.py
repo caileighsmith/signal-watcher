@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _conn: sqlite3.Connection | None = None
 
@@ -38,7 +38,8 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             must_include TEXT    NOT NULL DEFAULT '[]',
             exclude      TEXT    NOT NULL DEFAULT '[]',
             enabled      INTEGER NOT NULL DEFAULT 1,
-            created_at   TEXT    NOT NULL
+            created_at   TEXT    NOT NULL,
+            custom_feeds TEXT    NOT NULL DEFAULT '[]'
         );
 
         CREATE TABLE IF NOT EXISTS stories (
@@ -156,6 +157,16 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 7")
         conn.commit()
         version = 7
+
+    if version < 8:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(watchlist)").fetchall()}
+        if "custom_feeds" not in existing:
+            conn.execute(
+                "ALTER TABLE watchlist ADD COLUMN custom_feeds TEXT NOT NULL DEFAULT '[]'"
+            )
+        conn.execute("UPDATE schema_version SET version = 8")
+        conn.commit()
+        version = 8
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

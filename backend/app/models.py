@@ -10,6 +10,7 @@ class WatchlistCreate(BaseModel):
     must_include: list[str] = []
     exclude: list[str] = []
     enabled: bool = True
+    custom_feeds: list[str] = []
 
     @field_validator("keywords")
     @classmethod
@@ -25,6 +26,7 @@ class WatchlistUpdate(BaseModel):
     must_include: list[str] | None = None
     exclude: list[str] | None = None
     enabled: bool | None = None
+    custom_feeds: list[str] | None = None
 
 
 class WatchlistEntry(BaseModel):
@@ -35,6 +37,7 @@ class WatchlistEntry(BaseModel):
     exclude: list[str]
     enabled: bool
     created_at: str
+    custom_feeds: list[str] = []
 
 
 # ── Items ──────────────────────────────────────────────────────────────────────

@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 from email.utils import parsedate_to_datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import feedparser
 import httpx
@@ -10,6 +10,9 @@ import httpx
 from ..collectors.base import SourceHealth
 from ..models import RawItem
 from ..pipeline import Pipeline
+
+if TYPE_CHECKING:
+    from ..repository import Repository
 
 log = logging.getLogger(__name__)
 
@@ -27,21 +30,38 @@ class RSSNewsCollector:
         self._last_modified: dict[str, str] = {}
         self._client: httpx.AsyncClient | None = None
 
-    async def run(self, feeds: list[dict[str, str]], poll_interval: int = DEFAULT_POLL_INTERVAL) -> None:
+    async def run(
+        self,
+        feeds: list[dict[str, str]],
+        poll_interval: int = DEFAULT_POLL_INTERVAL,
+        repo: "Repository | None" = None,
+    ) -> None:
         async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT, follow_redirects=True) as client:
             self._client = client
             while True:
                 new_items = 0
+                global_urls: set[str] = set()
                 for feed_cfg in feeds:
                     name = feed_cfg.get("name", "RSS")
                     url = feed_cfg.get("url", "")
                     if not url:
                         continue
+                    global_urls.add(url)
                     try:
                         count = await self._fetch_feed(name, url)
                         new_items += count
                     except Exception as exc:
                         self._health.record_error(f"{name}: {exc}")
+                if repo is not None:
+                    for entry in repo.get_watchlist_enabled():
+                        for url in entry.custom_feeds:
+                            if not url or url in global_urls:
+                                continue
+                            try:
+                                count = await self._fetch_feed(entry.name, url)
+                                new_items += count
+                            except Exception as exc:
+                                self._health.record_error(f"{entry.name} custom feed: {exc}")
                 self._health.record_success(new_items)
                 await asyncio.sleep(self._health.poll_interval or poll_interval)
 

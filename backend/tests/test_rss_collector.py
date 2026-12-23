@@ -141,6 +141,62 @@ async def test_weather_item_not_ingested():
 
 
 @pytest.mark.asyncio
+async def test_custom_feed_on_watchlist_entry_produces_attributed_item():
+    """A custom feed URL on a watchlist entry is polled by the collector
+    and resulting items are attributed to that watchlist entry."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.collectors.rss_news import RSSNewsCollector
+
+    repo = _make_repo()
+    pipeline, events = _make_pipeline(repo)
+
+    # Attach a custom feed URL to the "Fed Rate Decision" entry
+    entries = repo.get_watchlist()
+    fed_entry = next(e for e in entries if e.name == "Fed Rate Decision")
+    custom_url = "http://test.internal/custom-fed-rate.xml"
+    repo.update_watchlist_entry(fed_entry.id, custom_feeds=[custom_url])
+
+    # Confirm custom_feeds is persisted
+    updated = repo.get_watchlist_entry(fed_entry.id)
+    assert updated is not None
+    assert custom_url in updated.custom_feeds
+
+    # Mock the HTTP client to return the BBC fixture when the custom URL is fetched
+    xml = _load_fixture("bbc_rss.xml")
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.text = xml
+    mock_response.headers = {}
+    mock_response.raise_for_status = MagicMock()
+
+    mock_client = AsyncMock()
+    mock_client.get = AsyncMock(return_value=mock_response)
+
+    health = MagicMock()
+    health.poll_interval = None
+    collector = RSSNewsCollector(pipeline, health)
+    collector._client = mock_client
+
+    # Simulate what the collector does for custom feeds during one poll cycle
+    for entry in repo.get_watchlist_enabled():
+        for url in entry.custom_feeds:
+            await collector._fetch_feed(entry.name, url)
+
+    # The BBC fixture's Fed Rate article should be attributed to the Fed Rate Decision entry
+    items = repo.db.execute(
+        "SELECT matched_watchlist_ids FROM items WHERE source_name = ?",
+        (fed_entry.name,),
+    ).fetchall()
+    assert len(items) > 0, "No items ingested from custom feed"
+    attributed = any(
+        fed_entry.id in json.loads(row["matched_watchlist_ids"]) for row in items
+    )
+    assert attributed, "Items from custom feed not attributed to Fed Rate Decision entry"
+
+
+@pytest.mark.asyncio
 async def test_cross_fixture_clustering():
     """Same story covered by BBC and Guardian should cluster into one story."""
     repo = _make_repo()
