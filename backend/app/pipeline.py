@@ -8,6 +8,7 @@ from .classifier import LLMProvider, get_classifier
 from .keyword import (
     CLUSTER_WINDOW_HOURS,
     JACCARD_THRESHOLD,
+    find_matched_keywords,
     find_matching_entry_ids,
     jaccard,
     normalize_tokens,
@@ -64,6 +65,17 @@ class Pipeline:
         if not matched_ids:
             return
 
+        # Collect the specific keywords that triggered the match (deduplicated, order-preserving)
+        haystack = f"{raw.title} {raw.text or ''}"
+        seen_kws: set[str] = set()
+        matched_keywords: list[str] = []
+        for entry in entries:
+            if entry.id in matched_ids:
+                for kw in find_matched_keywords(haystack, entry):
+                    if kw not in seen_kws:
+                        matched_keywords.append(kw)
+                        seen_kws.add(kw)
+
         # Find or create story cluster
         story = self._find_or_create_story(raw, matched_ids, seen_at)
 
@@ -80,6 +92,7 @@ class Pipeline:
             seen_at=seen_at,
             latency_seconds=latency,
             matched_watchlist_ids=matched_ids,
+            matched_keywords=matched_keywords,
             story_id=story.id,
         )
 

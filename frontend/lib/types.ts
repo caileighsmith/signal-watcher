@@ -28,6 +28,7 @@ export interface ItemResponse {
   seen_at: string;
   latency_seconds: number | null;
   matched_watchlist_ids: number[];
+  matched_keywords: string[];
   story_id: number | null;
 }
 

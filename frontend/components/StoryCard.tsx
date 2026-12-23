@@ -146,6 +146,15 @@ export function StoryCard({
                   <span>latency: {fmtLatency(item.latency_seconds)}</span>
                 )}
               </div>
+              {item.matched_keywords.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {item.matched_keywords.map((kw) => (
+                    <span key={kw} className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-400">
+                      {kw}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>

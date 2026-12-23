@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _conn: sqlite3.Connection | None = None
 
@@ -68,6 +68,7 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             seen_at              TEXT    NOT NULL,
             latency_seconds      REAL,
             matched_watchlist_ids TEXT   NOT NULL DEFAULT '[]',
+            matched_keywords      TEXT   NOT NULL DEFAULT '[]',
             story_id             INTEGER REFERENCES stories(id)
         );
 
@@ -120,6 +121,16 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 5")
         conn.commit()
         version = 5
+
+    if version < 6:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(items)").fetchall()}
+        if "matched_keywords" not in existing:
+            conn.execute(
+                "ALTER TABLE items ADD COLUMN matched_keywords TEXT NOT NULL DEFAULT '[]'"
+            )
+        conn.execute("UPDATE schema_version SET version = 6")
+        conn.commit()
+        version = 6
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

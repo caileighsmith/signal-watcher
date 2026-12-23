@@ -118,6 +118,7 @@ def _row_to_item(row: sqlite3.Row) -> ItemResponse:
         seen_at=row["seen_at"],
         latency_seconds=row["latency_seconds"],
         matched_watchlist_ids=json.loads(row["matched_watchlist_ids"]),
+        matched_keywords=json.loads(row["matched_keywords"]),
         story_id=row["story_id"],
     )
 
@@ -237,15 +238,17 @@ class Repository:
         seen_at: str,
         latency_seconds: float | None,
         matched_watchlist_ids: list[int],
+        matched_keywords: list[str],
         story_id: int,
     ) -> None:
         self.db.execute(
             """INSERT OR IGNORE INTO items
                (id, source, source_name, title, text, url, author, published_at,
-                seen_at, latency_seconds, matched_watchlist_ids, story_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                seen_at, latency_seconds, matched_watchlist_ids, matched_keywords, story_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (item_id, source, source_name, title, text, url, author, published_at,
-             seen_at, latency_seconds, json.dumps(matched_watchlist_ids), story_id),
+             seen_at, latency_seconds, json.dumps(matched_watchlist_ids),
+             json.dumps(matched_keywords), story_id),
         )
         self.db.commit()
 

@@ -59,3 +59,9 @@ def find_matching_entry_ids(
     title: str, text: str | None, entries: list[WatchlistEntry]
 ) -> list[int]:
     return [e.id for e in entries if matches_entry(title, text, e)]
+
+
+def find_matched_keywords(text: str, entry: WatchlistEntry) -> list[str]:
+    """Return keyword strings from entry.keywords that appear as whole words in text."""
+    haystack = text.lower()
+    return [kw for kw in entry.keywords if _whole_word_pattern(kw).search(haystack)]

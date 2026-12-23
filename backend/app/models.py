@@ -62,6 +62,7 @@ class ItemResponse(BaseModel):
     seen_at: str
     latency_seconds: float | None
     matched_watchlist_ids: list[int]
+    matched_keywords: list[str] = []
     story_id: int | None
 
 
