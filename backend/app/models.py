@@ -87,6 +87,7 @@ class StoryResponse(BaseModel):
     trust_score: float = 0.0
     entities: list[dict] = []
     is_embargo_release: bool = False
+    source_diversity: float = 1.0
 
 
 class StoryWithItems(StoryResponse):

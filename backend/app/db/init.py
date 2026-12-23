@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 _conn: sqlite3.Connection | None = None
 
@@ -55,7 +55,8 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             classifier_source_count INTEGER,
             trust_score             REAL    NOT NULL DEFAULT 0,
             slack_thread_ts         TEXT,
-            is_embargo_release      INTEGER NOT NULL DEFAULT 0
+            is_embargo_release      INTEGER NOT NULL DEFAULT 0,
+            source_diversity        REAL    NOT NULL DEFAULT 1
         );
 
         CREATE INDEX IF NOT EXISTS idx_stories_updated_at ON stories(updated_at);
@@ -227,6 +228,16 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 12")
         conn.commit()
         version = 12
+
+    if version < 13:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(stories)").fetchall()}
+        if "source_diversity" not in existing:
+            conn.execute(
+                "ALTER TABLE stories ADD COLUMN source_diversity REAL NOT NULL DEFAULT 1"
+            )
+        conn.execute("UPDATE schema_version SET version = 13")
+        conn.commit()
+        version = 13
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

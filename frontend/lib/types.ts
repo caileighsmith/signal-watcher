@@ -61,6 +61,7 @@ export interface StoryResponse {
   trust_score: number;
   entities: StoryEntity[];
   is_embargo_release: boolean;
+  source_diversity: number;
 }
 
 export interface StoryEvent {

@@ -118,6 +118,7 @@ def _row_to_story(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> S
         trust_score=row["trust_score"],
         entities=entities,
         is_embargo_release=bool(row["is_embargo_release"]),
+        source_diversity=row["source_diversity"],
     )
 
 
@@ -303,13 +304,15 @@ class Repository:
             wl_ids.update(json.loads(r["matched_watchlist_ids"]))
 
         trust_score = sum(SOURCE_TRUST.get(name, 0.5) for name in source_names)
+        total_items = len(rows)
+        source_diversity = count / total_items if total_items > 0 else 1.0
 
         self.db.execute(
             """UPDATE stories
                SET source_count = ?, confidence = ?, updated_at = ?, matched_watchlist_ids = ?,
-                   trust_score = ?
+                   trust_score = ?, source_diversity = ?
                WHERE id = ?""",
-            (count, confidence, _now_iso(), json.dumps(sorted(wl_ids)), trust_score, story_id),
+            (count, confidence, _now_iso(), json.dumps(sorted(wl_ids)), trust_score, source_diversity, story_id),
         )
         self.db.commit()
         story = self.get_story(story_id)

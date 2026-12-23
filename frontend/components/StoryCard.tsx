@@ -169,6 +169,11 @@ export function StoryCard({
             coordinated release
           </span>
         )}
+        {story.source_diversity < 0.4 && story.source_count >= 3 && (
+          <span className="rounded bg-amber-900/60 px-2 py-0.5 text-xs text-amber-300">
+            low diversity
+          </span>
+        )}
         <span className="ml-auto text-xs text-zinc-500">{timeAgo(story.updated_at)}</span>
       </div>
 
