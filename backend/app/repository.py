@@ -32,6 +32,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "bluesky": {"enabled": True, "poll_interval": 0, "feeds": []},
         "mastodon": {"enabled": True, "poll_interval": 60, "feeds": []},
         "wikipedia": {"enabled": True, "poll_interval": 90, "feeds": []},
+        "github": {"enabled": True, "poll_interval": 600, "feeds": []},
         "sec_edgar": {"enabled": True, "poll_interval": 600, "feeds": []},
     },
 }
