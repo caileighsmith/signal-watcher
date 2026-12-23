@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import type { AppSettings, SourceHealth } from "@/lib/types";
 import { api } from "@/lib/api";
 
+const CONFIDENCE_OPTIONS = ["unconfirmed", "multiple", "widely_reported"];
+const INTENT_OPTIONS = ["breaking", "analysis", "rumor", "noise"];
+
 const STREAM_SOURCES = new Set(["bluesky"]);
 
 const PROVIDER_DEFAULTS: Record<string, string> = {
@@ -31,6 +34,12 @@ export default function SettingsPage() {
   const [aiProvider, setAiProvider] = useState<string>("gemini");
   const [aiModel, setAiModel] = useState<string>(PROVIDER_DEFAULTS.gemini);
   const [aiStatus, setAiStatus] = useState<SaveState>("idle");
+  const [slackConfigured, setSlackConfigured] = useState<boolean>(false);
+  const [slackConfidence, setSlackConfidence] = useState<string>("widely_reported");
+  const [slackIntent, setSlackIntent] = useState<string>("breaking");
+  const [slackSaveStatus, setSlackSaveStatus] = useState<SaveState>("idle");
+  const [slackTestStatus, setSlackTestStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [slackTestMsg, setSlackTestMsg] = useState<string | null>(null);
 
   useEffect(() => {
     api.sources.list().then(setSources);
@@ -40,7 +49,15 @@ export default function SettingsPage() {
       setAiMode(s.mode);
       setAiProvider(s.ai_provider);
       setAiModel(s.ai_model);
+      setSlackConfidence(s.webhook_threshold_confidence ?? "widely_reported");
+      setSlackIntent(s.webhook_threshold_intent ?? "breaking");
     });
+    fetch("/api/settings/ai-status")
+      .then((r) => r.json())
+      .then((d: { slack_webhook_configured?: boolean }) => {
+        setSlackConfigured(d.slack_webhook_configured ?? false);
+      })
+      .catch(() => undefined);
   }, []);
 
   function handleProviderChange(provider: string) {
@@ -98,6 +115,37 @@ export default function SettingsPage() {
       setTimeout(() => setAiStatus("idle"), 2000);
     } catch {
       setAiStatus("error");
+    }
+  }
+
+  async function saveSlackSettings() {
+    if (!settings) return;
+    setSlackSaveStatus("saving");
+    try {
+      const updated = {
+        ...settings,
+        webhook_threshold_confidence: slackConfidence,
+        webhook_threshold_intent: slackIntent,
+      };
+      await api.settings.update(updated);
+      setSettings(updated);
+      setSlackSaveStatus("saved");
+      setTimeout(() => setSlackSaveStatus("idle"), 2000);
+    } catch {
+      setSlackSaveStatus("error");
+    }
+  }
+
+  async function testSlackWebhook() {
+    setSlackTestStatus("loading");
+    setSlackTestMsg(null);
+    try {
+      await api.webhooks.test();
+      setSlackTestMsg("Test message sent successfully.");
+      setSlackTestStatus("done");
+    } catch (err) {
+      setSlackTestMsg(String(err));
+      setSlackTestStatus("error");
     }
   }
 
@@ -303,6 +351,79 @@ export default function SettingsPage() {
           AI Connection Test
         </h2>
         <AITestPanel settings={settings} />
+      </section>
+
+      {/* ── Slack Alerts ────────────────────────────────────────────────── */}
+      <section>
+        <h2 className="mb-3 text-sm font-medium text-zinc-400 uppercase tracking-wider">
+          Slack Alerts
+        </h2>
+        <div className="rounded-lg bg-zinc-900 px-4 py-4 space-y-4">
+          <div className="flex items-center gap-2 text-sm">
+            <span className="text-zinc-400">Webhook:</span>
+            {slackConfigured ? (
+              <span className="text-green-500 font-medium">Configured</span>
+            ) : (
+              <span className="text-zinc-600">
+                Not configured — set <code className="rounded bg-zinc-800 px-1 text-zinc-400">SLACK_WEBHOOK_URL</code> in backend/.env
+              </span>
+            )}
+          </div>
+
+          <div className={`flex flex-wrap items-end gap-4 transition-opacity ${!slackConfigured ? "opacity-40 pointer-events-none" : ""}`}>
+            <div className="space-y-1">
+              <label className="block text-xs text-zinc-400">Fire when confidence ≥</label>
+              <select
+                value={slackConfidence}
+                onChange={(e) => setSlackConfidence(e.target.value)}
+                className="rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
+              >
+                {CONFIDENCE_OPTIONS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-xs text-zinc-400">Fire when intent =</label>
+              <select
+                value={slackIntent}
+                onChange={(e) => setSlackIntent(e.target.value)}
+                className="rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
+              >
+                {INTENT_OPTIONS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => void saveSlackSettings()}
+                disabled={slackSaveStatus === "saving"}
+                className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
+              >
+                Save
+              </button>
+              <SaveStatus status={slackSaveStatus} />
+            </div>
+          </div>
+
+          <div className={`transition-opacity ${!slackConfigured ? "opacity-40 pointer-events-none" : ""}`}>
+            <button
+              onClick={() => void testSlackWebhook()}
+              disabled={slackTestStatus === "loading"}
+              className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
+            >
+              {slackTestStatus === "loading" ? "Sending…" : "Send test message"}
+            </button>
+            {slackTestMsg && (
+              <p className={`mt-2 text-xs ${slackTestStatus === "error" ? "text-red-400" : "text-green-500"}`}>
+                {slackTestMsg}
+              </p>
+            )}
+          </div>
+        </div>
       </section>
     </div>
   );

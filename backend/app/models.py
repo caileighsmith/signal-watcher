@@ -127,7 +127,7 @@ class AppSettings(BaseModel):
     prune_days: int = 14
     contact_email: str = ""
     sources: dict[str, Any] = {}
-    webhook_url: str = ""
+    slack_webhook_url: str = ""
     webhook_threshold_confidence: str = "widely_reported"
     webhook_threshold_intent: str = "breaking"
 

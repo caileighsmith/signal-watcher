@@ -284,22 +284,24 @@
     },
     {
       "id": "US-016",
-      "title": "Webhook alerts for threshold-crossing stories",
-      "description": "As a user, I want to configure a webhook URL that receives a POST when a story crosses a user-defined threshold, so I can get Slack/Discord alerts without keeping the app open.",
+      "title": "Slack webhook alerts for threshold-crossing stories",
+      "description": "As a user, I want Signal Watcher to POST a Slack message when a story crosses a threshold, so I get alerted in Slack without keeping the app open.",
       "acceptanceCriteria": [
-        "backend/app/models.py — AppSettings gains webhook_url: str = '', webhook_threshold_confidence: str = 'widely_reported', webhook_threshold_intent: str = 'breaking'",
-        "backend/app/main.py — after broadcasting a story event, if webhook_url is set and story matches thresholds, fire async httpx POST to webhook_url with story payload; fire-and-forget, log errors but don't raise",
-        "backend/app/main.py — add POST /api/webhooks/test endpoint that sends a dummy payload to the configured webhook_url",
-        "frontend/app/settings/page.tsx — add Webhook section: URL text input, confidence threshold dropdown, intent threshold dropdown, Save button, and Test button that calls POST /api/webhooks/test",
-        "Webhook URL never logged with the payload contents",
+        "backend/app/models.py — AppSettings gains slack_webhook_url: str = '', webhook_threshold_confidence: str = 'widely_reported', webhook_threshold_intent: str = 'breaking'",
+        "backend/.env — SLACK_WEBHOOK_URL env var read at startup into settings (never stored in SQLite, never sent to frontend — frontend only receives a boolean slack_webhook_configured)",
+        "backend/app/main.py — after broadcasting a story event, if slack_webhook_url is set and story.confidence matches webhook_threshold_confidence AND story.classifier_result.intent matches webhook_threshold_intent, fire async httpx POST to slack_webhook_url with Slack-compatible payload: {\"text\": \"*[topic]* — [headline]\n[confidence] · [intent] · [source_count] sources\"}; fire-and-forget, log errors but never log the URL or payload",
+        "backend/app/main.py — add POST /api/webhooks/test endpoint that sends a test Slack message ('Signal Watcher test — webhook is working') to the configured slack_webhook_url; returns HTTP 400 if not configured",
+        "frontend/app/settings/page.tsx — add Slack Alerts section: shows only whether a webhook is configured (boolean from API, never the URL itself), confidence threshold dropdown (unconfirmed/multiple/widely_reported), intent threshold dropdown (breaking/analysis/rumor/noise), Save button, Test button that calls POST /api/webhooks/test and shows success/error",
+        "Slack webhook URL never sent to or stored by the frontend",
         "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
         "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
         "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
       ],
       "priority": 15,
-      "passes": false,
-      "notes": "",
-      "dependsOn": []
+      "passes": true,
+      "notes": "Slack webhook URL goes in backend/.env as SLACK_WEBHOOK_URL — never committed, never sent to frontend.",
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-014",
@@ -324,6 +326,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-23T03:05:03.238Z"
+    "updatedAt": "2026-12-23T03:24:56.809Z"
   }
 }

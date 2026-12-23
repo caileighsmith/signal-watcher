@@ -14,6 +14,7 @@ class Config(BaseSettings):
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     gemini_api_key: str = ""
+    slack_webhook_url: str = ""
     db_path: str = str(Path(__file__).parent.parent / "data" / "signal_watcher.db")
 
     @property
@@ -27,6 +28,10 @@ class Config(BaseSettings):
     @property
     def gemini_configured(self) -> bool:
         return bool(self.gemini_api_key)
+
+    @property
+    def slack_webhook_configured(self) -> bool:
+        return bool(self.slack_webhook_url)
 
 
 config = Config()

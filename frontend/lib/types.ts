@@ -98,6 +98,8 @@ export interface AppSettings {
   prune_days: number;
   contact_email: string;
   sources: Record<string, unknown>;
+  webhook_threshold_confidence: string;
+  webhook_threshold_intent: string;
 }
 
 export interface WatchlistGenerateResponse {

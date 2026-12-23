@@ -393,7 +393,7 @@ class Repository:
         return AppSettings(**merged)
 
     def save_settings(self, settings: AppSettings) -> None:
-        value = json.dumps(settings.model_dump())
+        value = json.dumps(settings.model_dump(exclude={"slack_webhook_url"}))
         self.db.execute(
             "INSERT INTO settings (key, value) VALUES ('app_settings', ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",

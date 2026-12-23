@@ -73,5 +73,8 @@ export const api = {
   digest: {
     generate: () => get<DigestResponse>("/api/digest"),
   },
+  webhooks: {
+    test: () => post<{ ok: string }>("/api/webhooks/test", {}),
+  },
   streamUrl: () => `${BASE}/api/stream`,
 };

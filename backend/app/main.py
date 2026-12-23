@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sse_starlette.sse import EventSourceResponse
@@ -76,6 +77,19 @@ _digest_cache: dict[str, Any] = {}
 
 # Tracks when each entity last fired a trend_alert; key = "type:name"
 _trend_fired_at: dict[str, datetime] = {}
+
+
+async def _post_slack(url: str, text: str) -> None:
+    async with httpx.AsyncClient(timeout=10) as client:
+        r = await client.post(url, json={"text": text})
+        r.raise_for_status()
+
+
+async def _fire_and_forget_slack(url: str, text: str) -> None:
+    try:
+        await _post_slack(url, text)
+    except Exception as exc:
+        log.warning("slack webhook failed: %s", type(exc).__name__)
 
 
 async def _broadcast(event_type: str, story: Any) -> None:
@@ -266,7 +280,27 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     if ai_provider is not None:
         log.info("AI provider configured: %s / %s", settings.ai_provider, settings.ai_model)
-    pipeline = Pipeline(repo, _broadcast, provider=ai_provider)
+
+    async def _broadcast_with_slack(event_type: str, story: Any) -> None:
+        await _broadcast(event_type, story)
+        if event_type not in ("story_created", "story_updated") or not config.slack_webhook_url:
+            return
+        cfg = repo.get_settings()
+        if story.confidence != cfg.webhook_threshold_confidence:
+            return
+        intent = (story.classifier_result or {}).get("intent")
+        if intent != cfg.webhook_threshold_intent:
+            return
+        watchlist = repo.get_watchlist()
+        topics = [w.name for w in watchlist if w.id in story.matched_watchlist_ids]
+        topic = topics[0] if topics else "Signal"
+        text = f"*{topic}* — {story.headline}\n{story.confidence} · {intent} · {story.source_count} sources"
+        asyncio.create_task(
+            _fire_and_forget_slack(config.slack_webhook_url, text),
+            name="slack_alert",
+        )
+
+    pipeline = Pipeline(repo, _broadcast_with_slack, provider=ai_provider)
     app.state.repo = repo
     app.state.pipeline = pipeline
 
@@ -566,7 +600,7 @@ async def update_source(
 @app.get("/api/settings", response_model=AppSettings)
 async def get_settings(request: Request) -> AppSettings:
     settings = _repo(request).get_settings()
-    # Never expose API keys; only expose whether they're configured
+    settings.slack_webhook_url = ""  # never expose URL to frontend
     return settings
 
 
@@ -582,7 +616,19 @@ async def ai_status() -> dict[str, bool]:
         "anthropic_configured": config.anthropic_configured,
         "openai_configured": config.openai_configured,
         "gemini_configured": config.gemini_configured,
+        "slack_webhook_configured": config.slack_webhook_configured,
     }
+
+
+@app.post("/api/webhooks/test")
+async def test_webhook() -> dict[str, str]:
+    if not config.slack_webhook_configured:
+        raise HTTPException(status_code=400, detail="Slack webhook not configured — set SLACK_WEBHOOK_URL in backend/.env")
+    try:
+        await _post_slack(config.slack_webhook_url, "Signal Watcher test — webhook is working")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Webhook delivery failed: {type(exc).__name__}") from exc
+    return {"ok": "true"}
 
 
 @app.post("/api/ai/test")
