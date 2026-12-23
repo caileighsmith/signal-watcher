@@ -87,6 +87,7 @@ class StoryResponse(BaseModel):
 
 class StoryWithItems(StoryResponse):
     items: list[ItemResponse]
+    events: list[dict] = []
 
 
 # ── Source health ──────────────────────────────────────────────────────────────

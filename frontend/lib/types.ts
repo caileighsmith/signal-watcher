@@ -59,8 +59,15 @@ export interface StoryResponse {
   entities: StoryEntity[];
 }
 
+export interface StoryEvent {
+  event_type: string;
+  detail: string | null;
+  occurred_at: string;
+}
+
 export interface StoryWithItems extends StoryResponse {
   items: ItemResponse[];
+  events: StoryEvent[];
 }
 
 export interface StoryListResponse {

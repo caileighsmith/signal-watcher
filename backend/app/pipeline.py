@@ -95,9 +95,13 @@ class Pipeline:
             matched_keywords=matched_keywords,
             story_id=story.id,
         )
+        self._repo.record_story_event(story.id, "source_added", raw.source_name)
 
         # Recompute story stats
+        prev_confidence = story.confidence
         updated_story = self._repo.refresh_story_stats(story.id)
+        if updated_story.confidence != prev_confidence:
+            self._repo.record_story_event(updated_story.id, "confidence_changed", updated_story.confidence)
 
         # Clear stale classifier cache when source_count has grown by ≥2 since last classification
         if (
@@ -121,7 +125,11 @@ class Pipeline:
                 matched_entry = next((e for e in entries if e.id in matched_ids), None)
                 if matched_entry is not None:
                     result = await classifier.classify(updated_story, matched_entry, body=raw.text)
-                    self._repo.update_classifier_cache(updated_story.id, result.to_dict(), updated_story.source_count)
+                    result_dict = result.to_dict()
+                    self._repo.update_classifier_cache(updated_story.id, result_dict, updated_story.source_count)
+                    self._repo.record_story_event(
+                        updated_story.id, "classified", result_dict.get("intent") or None
+                    )
                     refreshed = self._repo.get_story(updated_story.id)
                     if refreshed is not None:
                         updated_story = refreshed

@@ -319,7 +319,8 @@ class Repository:
         item_rows = self.db.execute(
             "SELECT * FROM items WHERE story_id = ? ORDER BY seen_at", (story_id,)
         ).fetchall()
-        return StoryWithItems(**story.model_dump(), items=[_row_to_item(r) for r in item_rows])
+        events = self.get_story_events(story_id)
+        return StoryWithItems(**story.model_dump(), items=[_row_to_item(r) for r in item_rows], events=events)
 
     def get_recent_stories_for_clustering(
         self, watchlist_ids: list[int], since_iso: str
@@ -417,6 +418,20 @@ class Repository:
 
     def get_story_entities(self, story_id: int) -> list[dict]:
         return _fetch_entities(story_id, self.db)
+
+    def record_story_event(self, story_id: int, event_type: str, detail: str | None = None) -> None:
+        self.db.execute(
+            "INSERT INTO story_events (story_id, event_type, detail, occurred_at) VALUES (?, ?, ?, ?)",
+            (story_id, event_type, detail, _now_iso()),
+        )
+        self.db.commit()
+
+    def get_story_events(self, story_id: int) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT event_type, detail, occurred_at FROM story_events WHERE story_id = ? ORDER BY occurred_at",
+            (story_id,),
+        ).fetchall()
+        return [{"event_type": r["event_type"], "detail": r["detail"], "occurred_at": r["occurred_at"]} for r in rows]
 
     def update_classifier_cache(self, story_id: int, result: dict[str, Any], source_count: int | None = None) -> None:
         self.db.execute(

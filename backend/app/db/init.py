@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _conn: sqlite3.Connection | None = None
 
@@ -88,6 +88,16 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         );
 
         CREATE INDEX IF NOT EXISTS idx_story_entities_story_id ON story_entities(story_id);
+
+        CREATE TABLE IF NOT EXISTS story_events (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            story_id    INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+            event_type  TEXT    NOT NULL,
+            detail      TEXT,
+            occurred_at TEXT    NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_story_events_story_id ON story_events(story_id);
     """)
     # Seed version if table is empty
     cur = conn.execute("SELECT COUNT(*) FROM schema_version")
@@ -167,6 +177,25 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 8")
         conn.commit()
         version = 8
+
+    if version < 9:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS story_events (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                story_id    INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+                event_type  TEXT    NOT NULL,
+                detail      TEXT,
+                occurred_at TEXT    NOT NULL
+            )
+        """)
+        existing_idx = {row[1] for row in conn.execute("PRAGMA index_list(story_events)").fetchall()}
+        if "idx_story_events_story_id" not in existing_idx:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_story_events_story_id ON story_events(story_id)"
+            )
+        conn.execute("UPDATE schema_version SET version = 9")
+        conn.commit()
+        version = 9
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

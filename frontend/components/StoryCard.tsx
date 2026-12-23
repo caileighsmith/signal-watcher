@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 
-import type { ClassifierResult, StoryEntity, StoryResponse, StoryWithItems } from "@/lib/types";
+import type { ClassifierResult, StoryEntity, StoryEvent, StoryResponse, StoryWithItems } from "@/lib/types";
 import { api } from "@/lib/api";
 import { ConfidenceBadge } from "./ConfidenceBadge";
 
@@ -40,6 +40,39 @@ const ENTITY_STYLES: Record<string, string> = {
   org: "bg-green-900/60 text-green-300",
   place: "bg-amber-900/60 text-amber-300",
 };
+
+const EVENT_DOT: Record<string, string> = {
+  source_added: "bg-teal-500",
+  confidence_changed: "bg-amber-500",
+  classified: "bg-purple-500",
+};
+
+const EVENT_LABEL: Record<string, string> = {
+  source_added: "Source added",
+  confidence_changed: "Confidence →",
+  classified: "AI classified",
+};
+
+function StoryTimeline({ events }: { events: StoryEvent[] }) {
+  if (events.length === 0) return null;
+  return (
+    <div className="mt-3 border-t border-zinc-800 pt-3">
+      <p className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">Timeline</p>
+      <div className="space-y-2">
+        {events.map((ev, i) => (
+          <div key={i} className="flex items-start gap-2 text-xs">
+            <span className={`mt-0.5 h-2 w-2 shrink-0 rounded-full ${EVENT_DOT[ev.event_type] ?? "bg-zinc-600"}`} />
+            <div className="min-w-0 flex-1">
+              <span className="text-zinc-400">{EVENT_LABEL[ev.event_type] ?? ev.event_type}</span>
+              {ev.detail && <span className="ml-1 text-zinc-500">{ev.detail}</span>}
+            </div>
+            <span className="shrink-0 text-zinc-600">{timeAgo(ev.occurred_at)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function EntityChips({ entities }: { entities: StoryEntity[] }) {
   if (entities.length === 0) return null;
@@ -183,6 +216,7 @@ export function StoryCard({
               )}
             </div>
           ))}
+          <StoryTimeline events={detail.events} />
         </div>
       )}
 
