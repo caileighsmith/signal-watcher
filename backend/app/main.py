@@ -98,20 +98,27 @@ _trend_fired_at: dict[str, datetime] = {}
 _CONFIDENCE_RANK = {"unconfirmed": 0, "multiple": 1, "widely_reported": 2}
 
 
-async def _post_slack(url: str, text: str, channel: str = "") -> None:
-    payload: dict[str, str] = {"text": text}
+async def _post_slack(url: str, text: str, channel: str = "", thread_ts: str = "") -> dict[str, Any]:
+    payload: dict[str, Any] = {"text": text}
     if channel:
         payload["channel"] = channel
+    if thread_ts:
+        payload["thread_ts"] = thread_ts
     async with httpx.AsyncClient(timeout=10) as client:
         r = await client.post(url, json=payload)
         r.raise_for_status()
+        try:
+            return r.json()
+        except Exception:
+            return {}
 
 
-async def _fire_and_forget_slack(url: str, text: str, channel: str = "") -> None:
+async def _fire_and_forget_slack(url: str, text: str, channel: str = "", thread_ts: str = "") -> dict[str, Any]:
     try:
-        await _post_slack(url, text, channel)
+        return await _post_slack(url, text, channel, thread_ts)
     except Exception as exc:
         log.warning("slack webhook failed: %s", type(exc).__name__)
+        return {}
 
 
 async def _broadcast(event_type: str, story: Any) -> None:
@@ -370,10 +377,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         topic = matched[0].name if matched else "Signal"
         slack_channel = matched[0].slack_channel if matched else ""
         text = f"*{topic}* — {story.headline}\n{story.confidence} · {intent} · {story.source_count} sources"
-        asyncio.create_task(
-            _fire_and_forget_slack(config.slack_webhook_url, text, slack_channel),
-            name="slack_alert",
-        )
+        story_id: int = story.id
+        existing_ts = repo.get_slack_thread_ts(story_id)
+
+        async def _post_and_store_ts() -> None:
+            result = await _fire_and_forget_slack(
+                config.slack_webhook_url, text, slack_channel, existing_ts or ""
+            )
+            if not existing_ts:
+                ts = result.get("ts") or result.get("message", {}).get("ts")
+                if ts:
+                    repo.set_slack_thread_ts(story_id, str(ts))
+
+        asyncio.create_task(_post_and_store_ts(), name="slack_alert")
 
     pipeline = Pipeline(repo, _broadcast_with_slack, provider=ai_provider)
     app.state.repo = repo

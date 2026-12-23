@@ -463,6 +463,20 @@ class Repository:
         )
         self.db.commit()
 
+    def set_slack_thread_ts(self, story_id: int, ts: str) -> None:
+        self.db.execute(
+            "UPDATE stories SET slack_thread_ts = ? WHERE id = ?",
+            (ts, story_id),
+        )
+        self.db.commit()
+
+    def get_slack_thread_ts(self, story_id: int) -> str | None:
+        row = self.db.execute(
+            "SELECT slack_thread_ts FROM stories WHERE id = ?",
+            (story_id,),
+        ).fetchone()
+        return row["slack_thread_ts"] if row else None
+
     def get_top_stories_for_watchlist(self, watchlist_id: int, since_iso: str, limit: int = 5) -> list[StoryResponse]:
         rows = self.db.execute(
             "SELECT * FROM stories WHERE updated_at >= ? ORDER BY source_count DESC",

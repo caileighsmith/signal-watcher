@@ -440,11 +440,12 @@
         "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
       ],
       "priority": 22,
-      "passes": false,
+      "passes": true,
       "notes": "Requires US-016.",
       "dependsOn": [
         "US-016"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-023",
@@ -610,6 +611,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-23T16:10:38.796Z"
+    "updatedAt": "2026-12-23T16:12:53.421Z"
   }
 }
