@@ -38,7 +38,6 @@ export default function SettingsPage() {
   const [slackConfidence, setSlackConfidence] = useState<string>("widely_reported");
   const [slackIntent, setSlackIntent] = useState<string>("breaking");
   const [digestTime, setDigestTime] = useState<string>("");
-  const [digestChannel, setDigestChannel] = useState<string>("");
   const [slackSaveStatus, setSlackSaveStatus] = useState<SaveState>("idle");
   const [slackTestStatus, setSlackTestStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [slackTestMsg, setSlackTestMsg] = useState<string | null>(null);
@@ -54,7 +53,6 @@ export default function SettingsPage() {
       setSlackConfidence(s.webhook_threshold_confidence ?? "widely_reported");
       setSlackIntent(s.webhook_threshold_intent ?? "breaking");
       setDigestTime(s.digest_slack_time ?? "");
-      setDigestChannel(s.digest_slack_channel ?? "");
     });
     fetch("/api/settings/ai-status")
       .then((r) => r.json())
@@ -131,7 +129,6 @@ export default function SettingsPage() {
         webhook_threshold_confidence: slackConfidence,
         webhook_threshold_intent: slackIntent,
         digest_slack_time: digestTime,
-        digest_slack_channel: digestChannel,
       };
       await api.settings.update(updated);
       setSettings(updated);
@@ -234,8 +231,8 @@ export default function SettingsPage() {
             <span className="text-sm text-zinc-300">Keep stories for</span>
             <input
               type="number"
-              min={1}
-              max={365}
+              min={0}
+              max={3650}
               value={pruneDays}
               onChange={(e) => setPruneDays(Number(e.target.value))}
               className="w-16 rounded bg-zinc-800 px-2 py-1 text-center text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
@@ -250,9 +247,15 @@ export default function SettingsPage() {
             <SaveStatus status={pruneStatus} />
           </div>
           <p className="mt-2 text-xs text-zinc-600">
-            Stories older than this are removed nightly. Currently{" "}
-            {settings?.prune_days ?? "—"} days.
+            {pruneDays === 0
+              ? "Stories are kept forever — pruning disabled. Recommended for OSINT use."
+              : `Stories older than ${settings?.prune_days ?? "—"} days are removed nightly.`}
           </p>
+          {pruneDays > 0 && pruneDays < 30 && (
+            <p className="mt-1 text-xs text-amber-500">
+              Short retention limits intel value — consider 90+ days or disabling pruning (set to 0) for OSINT use.
+            </p>
+          )}
         </div>
       </section>
 
@@ -427,18 +430,7 @@ export default function SettingsPage() {
               <p className="text-xs text-zinc-600">Leave empty to disable the daily digest.</p>
             </div>
 
-            <div className="space-y-1 flex-1 min-w-48">
-              <label className="block text-xs text-zinc-400">Digest Slack channel (optional)</label>
-              <input
-                type="text"
-                value={digestChannel}
-                onChange={(e) => setDigestChannel(e.target.value)}
-                placeholder="#digest"
-                className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-              />
-            </div>
-
-            <div className="flex items-center gap-3">
+<div className="flex items-center gap-3">
               <button
                 onClick={() => void saveSlackSettings()}
                 disabled={slackSaveStatus === "saving"}

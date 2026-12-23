@@ -259,3 +259,95 @@ def parse_digest_response(raw: str) -> str:
     raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     data = json.loads(raw)
     return str(data.get("summary", ""))
+
+
+# ── Sitrep ─────────────────────────────────────────────────────────────────────
+
+SITREP_PROMPT = """\
+You are an OSINT analyst. Generate a structured situation report (sitrep) based on the following \
+intelligence collected over the last {days} days{topic_clause}.
+
+STORIES ({story_count} total, top {shown} shown by source count):
+{stories}
+
+TOP ENTITIES MENTIONED:
+{entities}
+
+Produce a concise sitrep. Respond with ONLY valid JSON in this exact shape:
+{{
+  "situation": "2-4 sentence overview of the current situation",
+  "key_developments": ["brief point 1", "brief point 2", "brief point 3"],
+  "key_entities": ["entity1", "entity2"],
+  "confidence_assessment": "1 sentence assessing reliability and coverage of sources",
+  "gaps": "1 sentence on what is unknown or unverified",
+  "recommended_focus": "1 sentence on what to monitor next"
+}}
+
+Be factual and concise. Do not speculate beyond the evidence.
+Never include anything outside the JSON object.
+"""
+
+
+def parse_sitrep_response(raw: str) -> dict:
+    raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    return dict(json.loads(raw))
+
+
+# ── Entity enrichment brief ────────────────────────────────────────────────────
+
+ENTITY_BRIEF_PROMPT = """\
+You are an OSINT analyst. Write a concise intelligence brief for the entity "{name}".
+
+BACKGROUND — Wikipedia:
+{wiki_summary}
+
+BACKGROUND — DuckDuckGo:
+{ddg_abstract}
+
+INTERNAL INTELLIGENCE — last {days} days ({story_count} stories):
+{story_lines}
+
+Write a brief that:
+1. Opens with who/what this entity is (1 sentence)
+2. Summarises the most significant recent developments from the internal intel (1-3 sentences)
+3. Notes any tensions, patterns or watch-points from the data (1 sentence)
+
+If internal intelligence is sparse, focus on the background context and note the gap.
+
+Respond with ONLY valid JSON in this exact shape:
+{{
+  "brief": "3-5 sentences here",
+  "entity_type_inferred": "person | org | place | other"
+}}
+Never include anything outside the JSON object.
+"""
+
+
+def parse_entity_brief_response(raw: str) -> dict:
+    raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    return dict(json.loads(raw))
+
+
+# ── Search synthesis ───────────────────────────────────────────────────────────
+
+SEARCH_SYNTHESIS_PROMPT = """\
+You are an OSINT analyst. The user searched for "{query}" in an intelligence database and found \
+{story_count} matching stories.
+
+TOP MATCHING STORIES:
+{stories}
+
+Write a 2-3 sentence synthesis of what the collected intelligence says about "{query}".
+Be factual. Only reference what is in the stories above. Do not speculate.
+
+Respond with ONLY valid JSON in this exact shape:
+{{
+  "synthesis": "2-3 sentence synthesis here"
+}}
+Never include anything outside the JSON object.
+"""
+
+
+def parse_search_synthesis(raw: str) -> str:
+    raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    return str(json.loads(raw).get("synthesis", ""))

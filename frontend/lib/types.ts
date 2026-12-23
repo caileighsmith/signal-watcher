@@ -62,6 +62,7 @@ export interface StoryResponse {
   entities: StoryEntity[];
   is_embargo_release: boolean;
   source_diversity: number;
+  tags: string[];
 }
 
 export interface StoryEvent {
@@ -132,6 +133,26 @@ export interface WatchlistTemperature {
   stories_last_2h: number;
   avg_daily_per_2h: number;
   ratio: number;
+}
+
+export interface EntityEnrichment {
+  entity_name: string;
+  entity_type: string;
+  wikipedia_title: string;
+  wikipedia_summary: string;
+  wikipedia_image: string;
+  wikipedia_url: string;
+  ddg_abstract: string;
+  ddg_image: string;
+  ai_brief: string;
+  fetched_at: string;
+  ai_generated_at: string;
+  is_stale: boolean;
+}
+
+export interface SearchSynthesisResponse {
+  synthesis: string;
+  story_count: number;
 }
 
 export interface WatchlistStats {

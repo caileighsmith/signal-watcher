@@ -19,10 +19,16 @@ from sse_starlette.sse import EventSourceResponse
 
 from .classifier import (
     DIGEST_PROMPT,
+    ENTITY_BRIEF_PROMPT,
     GENERATE_PROMPT,
+    SEARCH_SYNTHESIS_PROMPT,
+    SITREP_PROMPT,
     get_provider,
     parse_digest_response,
+    parse_entity_brief_response,
     parse_generate_response,
+    parse_search_synthesis,
+    parse_sitrep_response,
 )
 from .collectors.base import SourceHealth
 from .collectors.bluesky import SOURCE_DISPLAY as BS_DISPLAY
@@ -53,16 +59,23 @@ from .collectors.wikipedia import WikipediaCollector
 from .config import config
 from .db.init import SCHEMA_VERSION, init_db
 from .demo import FIXTURE_ITEMS, run_demo
+from .enrichment import fetch_ddg, fetch_wikipedia
 from .models import (
     AdminAuthRequest,
     AppSettings,
     DemoInjectRequest,
     DigestResponse,
     DigestTopicResult,
+    EntityEnrichment,
+    SearchSynthesisRequest,
+    SearchSynthesisResponse,
     SilenceAlert,
+    SitrepRequest,
+    SitrepResponse,
     SourceUpdate,
     StoryListResponse,
     StoryWithItems,
+    TagRequest,
     TrendAlert,
     WatchlistCreate,
     WatchlistEntry,
@@ -293,9 +306,12 @@ async def _prune_loop(repo: Repository) -> None:
     while True:
         try:
             settings = repo.get_settings()
-            removed = repo.prune_old_items(settings.prune_days)
-            if removed:
-                log.info("pruned %d old items (retention=%d days)", removed, settings.prune_days)
+            if settings.prune_days == 0:
+                log.info("pruning disabled (prune_days=0) — skipping")
+            else:
+                removed = repo.prune_old_items(settings.prune_days)
+                if removed:
+                    log.info("pruned %d old items (retention=%d days)", removed, settings.prune_days)
         except Exception as exc:
             log.warning("prune error: %s", exc)
         await asyncio.sleep(86_400)  # run again in 24 h
@@ -732,6 +748,308 @@ async def get_story(request: Request, story_id: int) -> StoryWithItems:
     return story
 
 
+# ── Search ─────────────────────────────────────────────────────────────────────
+
+@app.get("/api/search")
+async def search_stories(
+    request: Request,
+    q: str = "",
+    watchlist_id: int | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    if not q.strip():
+        return {"query": q, "results": [], "total": 0}
+    stories = _repo(request).search_stories(
+        query=q,
+        watchlist_id=watchlist_id,
+        from_date=from_date,
+        to_date=to_date,
+        limit=min(limit, 200),
+    )
+    return {"query": q, "results": [s.model_dump() for s in stories], "total": len(stories)}
+
+
+# ── Tags ───────────────────────────────────────────────────────────────────────
+
+@app.get("/api/tags")
+async def list_all_tags(request: Request) -> dict[str, Any]:
+    return {"tags": _repo(request).list_all_tags()}
+
+
+@app.get("/api/stories/tagged/{tag}")
+async def stories_by_tag(request: Request, tag: str) -> dict[str, Any]:
+    stories = _repo(request).list_stories_by_tag(tag)
+    return {"tag": tag, "stories": [s.model_dump() for s in stories], "total": len(stories)}
+
+
+@app.post("/api/stories/{story_id}/tags", status_code=201)
+async def add_tag(request: Request, story_id: int, body: TagRequest) -> dict[str, Any]:
+    repo = _repo(request)
+    if repo.get_story(story_id) is None:
+        raise HTTPException(status_code=404, detail="Story not found")
+    repo.add_tag(story_id, body.tag)
+    return {"story_id": story_id, "tags": repo.get_tags(story_id)}
+
+
+@app.delete("/api/stories/{story_id}/tags/{tag}", status_code=200)
+async def remove_tag(request: Request, story_id: int, tag: str) -> dict[str, Any]:
+    repo = _repo(request)
+    if repo.get_story(story_id) is None:
+        raise HTTPException(status_code=404, detail="Story not found")
+    repo.remove_tag(story_id, tag)
+    return {"story_id": story_id, "tags": repo.get_tags(story_id)}
+
+
+# ── Intel ──────────────────────────────────────────────────────────────────────
+
+@app.get("/api/intel/activity-heatmap")
+async def intel_activity_heatmap(request: Request, days: int = 7) -> dict[str, Any]:
+    return _repo(request).get_activity_heatmap(days=days)
+
+
+@app.get("/api/intel/story-timeline")
+async def intel_story_timeline(
+    request: Request,
+    hours: int = 168,
+    watchlist_id: int | None = None,
+    limit: int = 80,
+) -> list[dict[str, Any]]:
+    return _repo(request).get_story_timeline(hours=hours, watchlist_id=watchlist_id, limit=limit)
+
+
+@app.get("/api/intel/entity/{name}/enrich", response_model=EntityEnrichment)
+async def intel_entity_enrich(
+    request: Request,
+    name: str,
+    refresh: bool = False,
+) -> EntityEnrichment:
+    repo = _repo(request)
+    cached = repo.get_enrichment(name)
+    stale = True
+    if cached and not refresh:
+        fetched = datetime.fromisoformat(cached["fetched_at"]) if cached.get("fetched_at") else None
+        stale = fetched is None or (datetime.now(UTC) - fetched) > timedelta(hours=24)
+        if not stale:
+            return EntityEnrichment(**cached, is_stale=False)
+
+    # fetch external sources concurrently
+    settings = repo.get_settings()
+    ai_allowed = settings.mode == "ai"
+    wiki, ddg = await asyncio.gather(
+        fetch_wikipedia(name, settings.contact_email),
+        fetch_ddg(name),
+    )
+
+    # pick best image: prefer Wikipedia thumbnail, fallback DDG
+    image = wiki.get("image", "") or ddg.get("image", "")
+    # sanitise image: only allow https URLs
+    if image and not image.startswith("https://"):
+        image = ""
+
+    # generate AI brief only when AI mode is on and a provider is configured
+    ai_brief = ""
+    ai_generated_at = ""
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if ai_allowed and provider is not None:
+        profile = repo.get_entity_profile(name, days=7)
+        story_lines = "\n".join(
+            f"- {s['headline']} ({s['confidence']}, {s['source_count']} sources)"
+            for s in profile["stories"][:8]
+        ) or "No internal stories in the last 7 days."
+        prompt = ENTITY_BRIEF_PROMPT.format(
+            name=name,
+            wiki_summary=wiki.get("summary", "") or "No Wikipedia entry found.",
+            ddg_abstract=ddg.get("abstract", "") or "No DuckDuckGo abstract found.",
+            days=7,
+            story_count=len(profile["stories"]),
+            story_lines=story_lines,
+        )
+        try:
+            raw = await provider.complete(prompt)
+            parsed = parse_entity_brief_response(raw)
+            ai_brief = parsed.get("brief", "")
+            ai_generated_at = datetime.now(UTC).isoformat()
+        except Exception as exc:
+            log.warning("entity brief failed for '%s': %s", name, exc)
+
+    # determine entity type from internal DB
+    entity_type = ""
+    rows = _repo(request).db.execute(
+        "SELECT type FROM story_entities WHERE name = ? LIMIT 1", (name,)
+    ).fetchone()
+    if rows:
+        entity_type = rows["type"]
+
+    repo.save_enrichment(
+        entity_name=name,
+        entity_type=entity_type,
+        wikipedia_title=wiki.get("title", ""),
+        wikipedia_summary=wiki.get("summary", ""),
+        wikipedia_image=image,
+        wikipedia_url=wiki.get("url", ""),
+        ddg_abstract=ddg.get("abstract", ""),
+        ddg_image=ddg.get("image", ""),
+        ai_brief=ai_brief,
+        ai_generated_at=ai_generated_at,
+    )
+
+    return EntityEnrichment(
+        entity_name=name,
+        entity_type=entity_type,
+        wikipedia_title=wiki.get("title", ""),
+        wikipedia_summary=wiki.get("summary", ""),
+        wikipedia_image=image,
+        wikipedia_url=wiki.get("url", ""),
+        ddg_abstract=ddg.get("abstract", ""),
+        ddg_image=ddg.get("image", ""),
+        ai_brief=ai_brief,
+        fetched_at=datetime.now(UTC).isoformat(),
+        ai_generated_at=ai_generated_at,
+        is_stale=stale,
+    )
+
+
+@app.post("/api/intel/search/synthesise", response_model=SearchSynthesisResponse)
+async def intel_search_synthesise(
+    request: Request, body: SearchSynthesisRequest
+) -> SearchSynthesisResponse:
+    settings = _repo(request).get_settings()
+    if settings.mode != "ai":
+        raise HTTPException(status_code=400, detail="AI mode is disabled.")
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if provider is None:
+        raise HTTPException(status_code=400, detail="No AI provider configured.")
+
+    repo = _repo(request)
+    stories = [repo.get_story(sid) for sid in body.story_ids[:10] if repo.get_story(sid)]
+    if not stories:
+        raise HTTPException(status_code=422, detail="No matching stories found.")
+
+    story_lines = "\n".join(
+        f"- {s.headline} ({s.confidence}, {s.source_count} sources)"
+        for s in stories
+    )
+    prompt = SEARCH_SYNTHESIS_PROMPT.format(
+        query=body.query,
+        story_count=len(stories),
+        stories=story_lines,
+    )
+    try:
+        raw = await provider.complete(prompt)
+        synthesis = parse_search_synthesis(raw)
+    except Exception as exc:
+        log.warning("search synthesis failed: %s", exc)
+        raise HTTPException(status_code=500, detail="AI synthesis failed.")
+
+    return SearchSynthesisResponse(synthesis=synthesis, story_count=len(stories))
+
+
+@app.get("/api/intel/entity/{name}")
+async def intel_entity_profile(request: Request, name: str, days: int = 30) -> dict[str, Any]:
+    return _repo(request).get_entity_profile(name=name, days=days)
+
+
+@app.get("/api/intel/entity-graph")
+async def entity_graph(
+    request: Request,
+    days: int = 7,
+    min_cooccur: int = 2,
+    watchlist_id: int | None = None,
+    max_nodes: int = 60,
+) -> dict[str, Any]:
+    return _repo(request).get_entity_graph(
+        days=days,
+        min_cooccur=min_cooccur,
+        watchlist_id=watchlist_id,
+        max_nodes=max_nodes,
+    )
+
+
+@app.post("/api/intel/sitrep", response_model=SitrepResponse)
+async def intel_sitrep(request: Request, body: SitrepRequest) -> SitrepResponse:
+    settings = _repo(request).get_settings()
+    if settings.mode != "ai":
+        raise HTTPException(status_code=400, detail="AI mode is disabled.")
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if provider is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No API key configured for provider '{settings.ai_provider}'. Add it to backend/.env.",
+        )
+
+    repo = _repo(request)
+    stories = repo.get_story_timeline(hours=body.days * 24, watchlist_id=body.watchlist_id, limit=30)
+    if not stories:
+        raise HTTPException(status_code=422, detail="No stories in this window to summarise.")
+
+    shown = min(10, len(stories))
+    story_lines = "\n".join(
+        f"- {s['headline']} ({s['confidence']}, {s['source_count']} sources)"
+        for s in stories[:shown]
+    )
+
+    # aggregate top entities
+    entity_counts: dict[str, int] = {}
+    for s in stories:
+        for ent in repo.get_story_entities(s["id"]):
+            entity_counts[ent["name"]] = entity_counts.get(ent["name"], 0) + 1
+    top_entities = sorted(entity_counts, key=lambda k: -entity_counts[k])[:15]
+    entities_text = ", ".join(top_entities) if top_entities else "none identified"
+
+    topic_clause = ""
+    if body.watchlist_id is not None:
+        entries = [e for e in repo.get_watchlist_enabled() if e.id == body.watchlist_id]
+        if entries:
+            topic_clause = f" on topic '{entries[0].name}'"
+
+    prompt = SITREP_PROMPT.format(
+        days=body.days,
+        topic_clause=topic_clause,
+        story_count=len(stories),
+        shown=shown,
+        stories=story_lines,
+        entities=entities_text,
+    )
+
+    try:
+        raw = await provider.complete(prompt)
+        data = parse_sitrep_response(raw)
+    except Exception as exc:
+        log.warning("sitrep generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail="AI generation failed — check provider configuration.")
+
+    return SitrepResponse(
+        situation=data.get("situation", ""),
+        key_developments=data.get("key_developments", []),
+        key_entities=data.get("key_entities", []),
+        confidence_assessment=data.get("confidence_assessment", ""),
+        gaps=data.get("gaps", ""),
+        recommended_focus=data.get("recommended_focus", ""),
+        story_count=len(stories),
+        generated_at=datetime.now(UTC).isoformat(),
+    )
+
+
 # ── Digest ─────────────────────────────────────────────────────────────────────
 
 @app.get("/api/digest", response_model=DigestResponse)
@@ -883,6 +1201,18 @@ async def get_settings(request: Request) -> AppSettings:
 async def update_settings(request: Request, body: AppSettings) -> AppSettings:
     _repo(request).save_settings(body)
     return body
+
+
+@app.patch("/api/settings/mode")
+async def patch_mode(request: Request, body: dict[str, str]) -> dict[str, str]:
+    mode = body.get("mode", "")
+    if mode not in ("standard", "ai"):
+        raise HTTPException(status_code=400, detail="mode must be 'standard' or 'ai'")
+    repo = _repo(request)
+    settings = repo.get_settings()
+    settings.mode = mode
+    repo.save_settings(settings)
+    return {"mode": mode}
 
 
 @app.get("/api/settings/ai-status")
