@@ -47,6 +47,7 @@ export interface StoryResponse {
   updated_at: string;
   matched_watchlist_ids: number[];
   classifier_result: ClassifierResult | null;
+  trust_score: number;
 }
 
 export interface StoryWithItems extends StoryResponse {

@@ -98,6 +98,9 @@ export function StoryCard({
     <div className={`rounded-lg border bg-zinc-900 p-4 ${isIrrelevant ? "border-zinc-800/50 opacity-60" : "border-zinc-800"}`}>
       <div className="flex flex-wrap items-start gap-2">
         <ConfidenceBadge confidence={story.confidence} />
+        {story.trust_score >= 1.5 && (
+          <span className="inline-block h-2 w-2 rounded-full bg-yellow-400 self-center" title="Trusted sources" />
+        )}
         {entryNames && (
           <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
             {entryNames}

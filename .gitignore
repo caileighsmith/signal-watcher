@@ -31,3 +31,6 @@ frontend/.swc/
 
 # Claude Code local state
 .claude/
+
+# Ralph TUI runtime state
+.ralph-tui/
