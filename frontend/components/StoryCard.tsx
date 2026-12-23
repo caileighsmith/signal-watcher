@@ -113,8 +113,14 @@ export function StoryCard({
 
   const isIrrelevant = story.classifier_result?.relevant === false;
 
+  const hoursStale = (Date.now() - new Date(story.updated_at).getTime()) / 3_600_000;
+  const isStale = hoursStale > 6 && story.source_count < 3 && story.confidence !== "widely_reported";
+
+  const borderClass = isIrrelevant ? "border-zinc-800/50" : "border-zinc-800";
+  const opacityClass = isIrrelevant ? "opacity-60" : isStale ? "opacity-50" : "";
+
   return (
-    <div className={`rounded-lg border bg-zinc-900 p-4 ${isIrrelevant ? "border-zinc-800/50 opacity-60" : "border-zinc-800"}`}>
+    <div className={`rounded-lg border bg-zinc-900 p-4 ${borderClass} ${opacityClass}`}>
       <div className="flex flex-wrap items-start gap-2">
         <ConfidenceBadge confidence={story.confidence} />
         {story.trust_score >= 1.5 && (
