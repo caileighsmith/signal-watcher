@@ -41,6 +41,7 @@ export interface ClassifierResult {
   intent: "breaking" | "analysis" | "rumor" | "noise" | "";
   credibility: "high" | "medium" | "low" | "";
   reason: string;
+  key_quote: string | null;
 }
 
 export interface StoryEntity {

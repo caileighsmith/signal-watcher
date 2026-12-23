@@ -182,6 +182,11 @@ export function StoryCard({
       </div>
 
       {story.classifier_result && <AIBadges result={story.classifier_result} />}
+      {story.classifier_result?.key_quote && (
+        <p className="mt-2 border-l-2 border-zinc-700 pl-3 text-xs italic text-zinc-400">
+          &ldquo;{story.classifier_result.key_quote}&rdquo;
+        </p>
+      )}
       <EntityChips entities={story.entities} />
 
       {expanded && detail && (
