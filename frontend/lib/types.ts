@@ -102,6 +102,8 @@ export interface AppSettings {
   sources: Record<string, unknown>;
   webhook_threshold_confidence: string;
   webhook_threshold_intent: string;
+  digest_slack_time: string;
+  digest_slack_channel: string;
 }
 
 export interface WatchlistGenerateResponse {

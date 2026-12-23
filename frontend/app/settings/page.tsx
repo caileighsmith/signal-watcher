@@ -37,6 +37,8 @@ export default function SettingsPage() {
   const [slackConfigured, setSlackConfigured] = useState<boolean>(false);
   const [slackConfidence, setSlackConfidence] = useState<string>("widely_reported");
   const [slackIntent, setSlackIntent] = useState<string>("breaking");
+  const [digestTime, setDigestTime] = useState<string>("");
+  const [digestChannel, setDigestChannel] = useState<string>("");
   const [slackSaveStatus, setSlackSaveStatus] = useState<SaveState>("idle");
   const [slackTestStatus, setSlackTestStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [slackTestMsg, setSlackTestMsg] = useState<string | null>(null);
@@ -51,6 +53,8 @@ export default function SettingsPage() {
       setAiModel(s.ai_model);
       setSlackConfidence(s.webhook_threshold_confidence ?? "widely_reported");
       setSlackIntent(s.webhook_threshold_intent ?? "breaking");
+      setDigestTime(s.digest_slack_time ?? "");
+      setDigestChannel(s.digest_slack_channel ?? "");
     });
     fetch("/api/settings/ai-status")
       .then((r) => r.json())
@@ -126,6 +130,8 @@ export default function SettingsPage() {
         ...settings,
         webhook_threshold_confidence: slackConfidence,
         webhook_threshold_intent: slackIntent,
+        digest_slack_time: digestTime,
+        digest_slack_channel: digestChannel,
       };
       await api.settings.update(updated);
       setSettings(updated);
@@ -395,6 +401,41 @@ export default function SettingsPage() {
                   <option key={o} value={o}>{o}</option>
                 ))}
               </select>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => void saveSlackSettings()}
+                disabled={slackSaveStatus === "saving"}
+                className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
+              >
+                Save
+              </button>
+              <SaveStatus status={slackSaveStatus} />
+            </div>
+          </div>
+
+          <div className={`flex flex-wrap items-end gap-4 transition-opacity ${!slackConfigured ? "opacity-40 pointer-events-none" : ""}`}>
+            <div className="space-y-1">
+              <label className="block text-xs text-zinc-400">Daily digest time (UTC)</label>
+              <input
+                type="time"
+                value={digestTime}
+                onChange={(e) => setDigestTime(e.target.value)}
+                className="rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
+              />
+              <p className="text-xs text-zinc-600">Leave empty to disable the daily digest.</p>
+            </div>
+
+            <div className="space-y-1 flex-1 min-w-48">
+              <label className="block text-xs text-zinc-400">Digest Slack channel (optional)</label>
+              <input
+                type="text"
+                value={digestChannel}
+                onChange={(e) => setDigestChannel(e.target.value)}
+                placeholder="#digest"
+                className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
+              />
             </div>
 
             <div className="flex items-center gap-3">

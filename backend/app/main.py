@@ -94,6 +94,9 @@ _digest_cache: dict[str, Any] = {}
 # Tracks when each entity last fired a trend_alert; key = "type:name"
 _trend_fired_at: dict[str, datetime] = {}
 
+# Tracks the last "YYYY-MM-DDTHH:MM" key the daily digest was sent to prevent double-posting
+_last_digest_fired_key: str = ""
+
 
 _CONFIDENCE_RANK = {"unconfirmed": 0, "multiple": 1, "widely_reported": 2}
 
@@ -345,6 +348,57 @@ async def _trend_check_loop(repo: Repository) -> None:
         await asyncio.sleep(900)  # 15 minutes
 
 
+async def _digest_scheduler_loop(repo: Repository) -> None:
+    global _last_digest_fired_key
+    await asyncio.sleep(5)
+    while True:
+        try:
+            settings = repo.get_settings()
+            digest_time = settings.digest_slack_time
+            if digest_time and config.slack_webhook_url:
+                now_utc = datetime.now(UTC)
+                current_hhmm = now_utc.strftime("%H:%M")
+                fire_key = f"{now_utc.strftime('%Y-%m-%d')}T{current_hhmm}"
+                if current_hhmm == digest_time and fire_key != _last_digest_fired_key:
+                    _last_digest_fired_key = fire_key
+                    provider = get_provider(
+                        ai_provider=settings.ai_provider,
+                        ai_model=settings.ai_model,
+                        anthropic_api_key=config.anthropic_api_key,
+                        openai_api_key=config.openai_api_key,
+                        gemini_api_key=config.gemini_api_key,
+                    )
+                    if provider is None:
+                        log.warning("digest scheduler: no AI provider configured, skipping")
+                    else:
+                        entries = repo.get_watchlist_enabled()
+                        since_24h = (now_utc - timedelta(hours=24)).isoformat()
+                        channel = settings.digest_slack_channel
+                        posted = 0
+                        for entry in entries:
+                            stories = repo.get_top_stories_for_watchlist(entry.id, since_24h, limit=5)
+                            if not stories:
+                                continue
+                            story_lines = "\n".join(
+                                f"- {s.headline} ({s.confidence}, {s.source_count} source(s))"
+                                for s in stories
+                            )
+                            prompt = DIGEST_PROMPT.format(topic=entry.name, stories=story_lines)
+                            try:
+                                raw = await provider.complete(prompt)
+                                summary = parse_digest_response(raw)
+                            except Exception as exc:
+                                log.warning("digest scheduler topic '%s': %s", entry.name, exc)
+                                summary = "Summary unavailable."
+                            text = f"*Daily Digest — {entry.name}*\n{summary}"
+                            await _fire_and_forget_slack(config.slack_webhook_url, text, channel)
+                            posted += 1
+                        log.info("digest scheduler: posted %d topic(s) to Slack at %s", posted, digest_time)
+        except Exception as exc:
+            log.warning("digest_scheduler_loop error: %s", exc)
+        await asyncio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     conn = init_db(config.db_path)
@@ -412,6 +466,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     trend_task: asyncio.Task[None] = asyncio.create_task(
         _trend_check_loop(repo), name="trend_checker"
     )
+    digest_task: asyncio.Task[None] = asyncio.create_task(
+        _digest_scheduler_loop(repo), name="digest_scheduler"
+    )
 
     if config.demo_mode:
         log.info("Demo mode active")
@@ -424,7 +481,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     prune_task.cancel()
     silence_task.cancel()
     trend_task.cancel()
-    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, silence_task, trend_task, return_exceptions=True)
+    digest_task.cancel()
+    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, silence_task, trend_task, digest_task, return_exceptions=True)
     _collector_tasks_by_id.clear()
     log.info("Shutdown complete")
 

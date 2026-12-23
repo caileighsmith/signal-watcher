@@ -133,6 +133,8 @@ class AppSettings(BaseModel):
     slack_webhook_url: str = ""
     webhook_threshold_confidence: str = "widely_reported"
     webhook_threshold_intent: str = "breaking"
+    digest_slack_time: str = ""
+    digest_slack_channel: str = ""
 
     @field_validator("mode")
     @classmethod
