@@ -29,6 +29,9 @@ from .collectors.google_news import GoogleNewsCollector
 from .collectors.hacker_news import SOURCE_DISPLAY as HN_DISPLAY
 from .collectors.hacker_news import SOURCE_ID as HN_ID
 from .collectors.hacker_news import HackerNewsCollector
+from .collectors.mastodon import SOURCE_DISPLAY as MASTODON_DISPLAY
+from .collectors.mastodon import SOURCE_ID as MASTODON_ID
+from .collectors.mastodon import MastodonCollector
 from .collectors.rss_news import SOURCE_DISPLAY, SOURCE_ID, RSSNewsCollector
 from .collectors.sec_edgar import SOURCE_DISPLAY as EDGAR_DISPLAY
 from .collectors.sec_edgar import SOURCE_ID as EDGAR_ID
@@ -67,6 +70,7 @@ _health_registry: dict[str, SourceHealth] = {
     GN_ID: SourceHealth(source_id=GN_ID, source_name=GN_DISPLAY, poll_interval=300),
     HN_ID: SourceHealth(source_id=HN_ID, source_name=HN_DISPLAY, poll_interval=300),
     BS_ID: SourceHealth(source_id=BS_ID, source_name=BS_DISPLAY, poll_interval=None),
+    MASTODON_ID: SourceHealth(source_id=MASTODON_ID, source_name=MASTODON_DISPLAY, poll_interval=60),
     EDGAR_ID: SourceHealth(source_id=EDGAR_ID, source_name=EDGAR_DISPLAY, poll_interval=600, enabled=False),
 }
 
@@ -77,6 +81,9 @@ _digest_cache: dict[str, Any] = {}
 
 # Tracks when each entity last fired a trend_alert; key = "type:name"
 _trend_fired_at: dict[str, datetime] = {}
+
+
+_CONFIDENCE_RANK = {"unconfirmed": 0, "multiple": 1, "widely_reported": 2}
 
 
 async def _post_slack(url: str, text: str) -> None:
@@ -161,6 +168,19 @@ async def start_collector(
             name="bluesky_collector",
         )
         log.info("Bluesky collector started")
+        return task
+
+    if source_id == MASTODON_ID:
+        mastodon_cfg = settings.sources.get(MASTODON_ID, {})
+        health = _health_registry[MASTODON_ID]
+        health.enabled = True
+        health.poll_interval = int(mastodon_cfg.get("poll_interval", 60))
+        mastodon_collector = MastodonCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            mastodon_collector.run(health.poll_interval),
+            name="mastodon_collector",
+        )
+        log.info("Mastodon collector started, interval=%ds", health.poll_interval)
         return task
 
     if source_id == EDGAR_ID:
@@ -286,7 +306,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         if event_type not in ("story_created", "story_updated") or not config.slack_webhook_url:
             return
         cfg = repo.get_settings()
-        if story.confidence != cfg.webhook_threshold_confidence:
+        if _CONFIDENCE_RANK.get(story.confidence, 0) < _CONFIDENCE_RANK.get(cfg.webhook_threshold_confidence, 0):
             return
         intent = (story.classifier_result or {}).get("intent")
         if intent != cfg.webhook_threshold_intent:
@@ -305,7 +325,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.pipeline = pipeline
 
     if not config.demo_mode:
-        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, EDGAR_ID):
+        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, MASTODON_ID, EDGAR_ID):
             src_cfg = settings.sources.get(src_id, {})
             if src_cfg.get("enabled", True):
                 task = await start_collector(src_id, settings, pipeline, repo)

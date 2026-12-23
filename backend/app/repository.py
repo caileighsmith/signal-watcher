@@ -30,6 +30,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "google_news": {"enabled": True, "poll_interval": 300, "feeds": []},
         "hacker_news": {"enabled": True, "poll_interval": 300, "feeds": []},
         "bluesky": {"enabled": True, "poll_interval": 0, "feeds": []},
+        "mastodon": {"enabled": True, "poll_interval": 60, "feeds": []},
         "sec_edgar": {"enabled": True, "poll_interval": 600, "feeds": []},
     },
 }
@@ -223,7 +224,7 @@ class Repository:
         first_seen_at: str,
         matched_watchlist_ids: list[int],
     ) -> StoryResponse:
-        is_social = source == "bluesky"
+        is_social = source in ("bluesky", "mastodon")
         confidence = "unconfirmed" if is_social else "unconfirmed"
         cur = self.db.execute(
             """INSERT INTO stories
@@ -273,7 +274,7 @@ class Repository:
         has_non_social = False
         for row in rows:
             source_names.add(row["source_name"])
-            if row["source"] != "bluesky":
+            if row["source"] not in ("bluesky", "mastodon"):
                 has_non_social = True
 
         count = len(source_names)

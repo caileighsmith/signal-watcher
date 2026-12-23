@@ -323,9 +323,289 @@
         "US-013"
       ],
       "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-017",
+      "title": "Mastodon collector",
+      "description": "As a user, I want Signal Watcher to monitor Mastodon public timelines for posts matching my watchlist keywords, so I get social signals from the academic and policy communities on Mastodon.",
+      "acceptanceCriteria": [
+        "backend/app/collectors/mastodon.py — new MastodonCollector class following the same pattern as bluesky.py; polls GET https://mastodon.social/api/v1/timelines/public?limit=40 every 60s via httpx; no auth required",
+        "Each post mapped to RawItem: source='mastodon', source_name='Mastodon', title=post content stripped of HTML truncated to 200 chars, url=post URL, published_at=created_at",
+        "Pre-filter: only pass post through pipeline if any watchlist keyword appears in the post content (case-insensitive)",
+        "backend/app/main.py — register Mastodon collector with source_id='mastodon', add to _collector_tasks_by_id, include in GET /api/sources",
+        "backend/app/db/init.py — seed default source settings for 'mastodon' (enabled=true, poll_interval=60)",
+        "mastodon added to SOCIAL_SOURCES set in repository.py so it does not inflate confidence",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 17,
+      "passes": true,
+      "notes": "",
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-018",
+      "title": "Wikipedia Recent Changes collector",
+      "description": "As a user, I want Signal Watcher to detect Wikipedia article edits matching my watchlist keywords, so I get an early-warning signal when something notable happens.",
+      "acceptanceCriteria": [
+        "backend/app/collectors/wikipedia.py — new WikipediaCollector; polls GET https://en.wikipedia.org/w/api.php?action=query&list=recentchanges&rctype=edit&rclimit=50&rcprop=title|timestamp|comment&format=json every 90s via httpx; no auth required",
+        "Only process edits where the article title contains a watchlist keyword (case-insensitive)",
+        "RawItem: source='wikipedia', source_name='Wikipedia', title='[Article title] — Wikipedia edit', url=https://en.wikipedia.org/wiki/{encoded_title}, published_at=timestamp",
+        "wikipedia registered in backend/app/main.py and _collector_tasks_by_id",
+        "wikipedia is a social source (does not inflate confidence)",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 18,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-019",
+      "title": "GitHub releases and trending collector",
+      "description": "As a user, I want Signal Watcher to surface new GitHub releases and trending repositories matching my watchlist keywords, so I can track open-source and tech developments.",
+      "acceptanceCriteria": [
+        "backend/app/collectors/github.py — new GitHubCollector; polls GET https://api.github.com/search/repositories?q={keyword}&sort=updated&order=desc every 10 min and GET https://api.github.com/search/releases?q={keyword} every 10 min via httpx",
+        "Uses httpx with User-Agent header 'signal-watcher/1.0 ({CONTACT_EMAIL})' — required by GitHub",
+        "No auth required; check X-RateLimit-Remaining header — if remaining < 5, skip poll and log warning",
+        "RawItem: source='github', source_name='GitHub', title=repo or release name + short description, url=html_url",
+        "github registered in backend/app/main.py with poll_interval=600",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 19,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-020",
+      "title": "CourtListener federal court filings collector",
+      "description": "As a user, I want Signal Watcher to surface US federal court filings matching my watchlist keywords, so I can monitor litigation relevant to my topics.",
+      "acceptanceCriteria": [
+        "backend/app/collectors/courtlistener.py — new CourtListenerCollector; polls GET https://www.courtlistener.com/api/rest/v3/dockets/?q={keyword}&order_by=-date_filed&format=json every 15 min via httpx; no auth required",
+        "RawItem: source='courtlistener', source_name='CourtListener', title=case_name, url=https://www.courtlistener.com + absolute_url, published_at=date_filed",
+        "courtlistener registered in backend/app/main.py with poll_interval=900",
+        "courtlistener is NOT a social source — court filings count toward confidence",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 20,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-021",
+      "title": "Per-topic Slack channel routing",
+      "description": "As a user, I want each watchlist entry to have its own Slack channel so alerts route to the right place automatically.",
+      "acceptanceCriteria": [
+        "backend/app/models.py — WatchlistEntry and WatchlistCreate gain slack_channel: str = ''",
+        "backend/app/db/init.py — idempotent ALTER TABLE watchlist ADD COLUMN slack_channel TEXT NOT NULL DEFAULT ''; SCHEMA_VERSION bumped",
+        "backend/app/repository.py — create_watchlist_entry, update_watchlist_entry, _row_to_watchlist handle slack_channel",
+        "backend/app/main.py — in _broadcast_with_slack, include 'channel': slack_channel in POST payload when set on matched watchlist entry; fall back to no channel field if blank",
+        "frontend/app/watchlist/page.tsx — add optional 'Slack channel' text input (placeholder '#signal-topic') in create and edit forms",
+        "frontend/lib/types.ts — WatchlistEntry gains slack_channel: string",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 21,
+      "passes": false,
+      "notes": "Requires SLACK_WEBHOOK_URL in backend/.env (US-016).",
+      "dependsOn": [
+        "US-016"
+      ]
+    },
+    {
+      "id": "US-022",
+      "title": "Confidence escalation Slack threading",
+      "description": "As a user, I want follow-up Slack alerts for the same story to appear as thread replies, so I can track how a story evolves without cluttering the channel.",
+      "acceptanceCriteria": [
+        "backend/app/db/init.py — idempotent ALTER TABLE stories ADD COLUMN slack_thread_ts TEXT; SCHEMA_VERSION bumped",
+        "backend/app/repository.py — add set_slack_thread_ts(story_id: int, ts: str) and get_slack_thread_ts(story_id: int) -> str | None",
+        "backend/app/main.py — _post_slack returns the full response JSON; after first successful Slack post for a story, store the returned ts via set_slack_thread_ts; subsequent alerts for the same story include 'thread_ts': stored_ts in the payload",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 22,
+      "passes": false,
+      "notes": "Requires US-016.",
+      "dependsOn": [
+        "US-016"
+      ]
+    },
+    {
+      "id": "US-023",
+      "title": "Scheduled daily digest to Slack",
+      "description": "As a user, I want a Gemini-written daily digest automatically posted to Slack at a configured time each morning, so I get a passive briefing without opening the app.",
+      "acceptanceCriteria": [
+        "backend/app/models.py — AppSettings gains digest_slack_time: str = '' (HH:MM 24h UTC, empty = disabled) and digest_slack_channel: str = ''",
+        "backend/app/main.py — add _digest_scheduler_loop running every 60s; checks if current UTC HH:MM matches digest_slack_time; if so, calls existing digest generation logic and POSTs each topic summary to Slack; uses digest_slack_channel if set",
+        "Does not post if slack_webhook_url is not configured or digest_slack_time is empty",
+        "Does not post if no AI provider is configured — logs warning instead",
+        "frontend/app/settings/page.tsx — add 'Daily digest time (UTC)' time input and optional channel field in Slack Alerts section",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 23,
+      "passes": false,
+      "notes": "Requires US-016 and AI provider configured.",
+      "dependsOn": [
+        "US-016"
+      ]
+    },
+    {
+      "id": "US-024",
+      "title": "Story went cold Slack alert",
+      "description": "As a user, I want a Slack alert when a widely-reported story stops getting new sources for 12 hours, so I know when a situation has resolved.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add _cold_story_loop running every hour; queries stories WHERE confidence='widely_reported' AND updated_at < now-12h; for each not in an in-memory alerted set, POST Slack message 'Story went cold: [headline] — no new sources in 12h (had N sources)'; add story id to alerted set",
+        "Only fires if slack_webhook_url is configured",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 24,
+      "passes": false,
+      "notes": "Requires US-016.",
+      "dependsOn": [
+        "US-016"
+      ]
+    },
+    {
+      "id": "US-025",
+      "title": "Quote extraction in AI classifier",
+      "description": "As a user, I want the AI classifier to pull the single most newsworthy quote from the article so I can scan cards faster without opening the full article.",
+      "acceptanceCriteria": [
+        "backend/app/classifier.py — extend CLASSIFY_PROMPT to also request 'key_quote: string or null' in the JSON response (null if no direct quote in body excerpt)",
+        "ClassifyResultDict gains key_quote: str | None; to_dict() includes it",
+        "frontend/lib/types.ts — ClassifierResult gains key_quote: string | null",
+        "frontend/components/StoryCard.tsx — when classifier_result.key_quote is set, show it in italics with a left border below the AI badges",
+        "Existing classifier tests updated for the new JSON shape",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 25,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-026",
+      "title": "Embargo detection badge",
+      "description": "As a user, I want to know when multiple sources published the same story within seconds of each other so I can identify coordinated press releases.",
+      "acceptanceCriteria": [
+        "backend/app/db/init.py — idempotent ALTER TABLE stories ADD COLUMN is_embargo_release INTEGER NOT NULL DEFAULT 0; SCHEMA_VERSION bumped",
+        "backend/app/repository.py — add check_embargo(story_id: int) -> bool: returns True if 5+ items on the story have published_at within a 90-second window; add set_embargo_flag(story_id, value: bool)",
+        "backend/app/pipeline.py — after refresh_story_stats, call check_embargo and set_embargo_flag when source_count >= 5",
+        "backend/app/models.py — StoryResponse gains is_embargo_release: bool = False",
+        "frontend/components/StoryCard.tsx — show a small 'coordinated release' grey badge when is_embargo_release is true",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 26,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-027",
+      "title": "Watchlist topic temperature indicator",
+      "description": "As a user, I want each watchlist filter chip to show how hot that topic is right now compared to its baseline so I can instantly see which topics are spiking.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add GET /api/watchlist/temperature returning [{watchlist_id, stories_last_2h, avg_daily_per_2h, ratio}] where ratio = stories_last_2h / max(avg_daily_per_2h, 1)",
+        "frontend/app/page.tsx — fetch /api/watchlist/temperature on mount and after each SSE event; pass temperature map to filter chips",
+        "Filter chips show a red dot when ratio > 2 (hot) or blue dot when ratio < 0.3 (cold), no dot otherwise",
+        "No backend schema changes required",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 27,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-028",
+      "title": "Source diversity warning badge",
+      "description": "As a user, I want to be warned when most sources on a story come from the same outlet so I can identify potentially one-sided coverage.",
+      "acceptanceCriteria": [
+        "backend/app/repository.py — in refresh_story_stats, compute source_diversity: float = unique source_name count / total source_count; store in a new source_diversity REAL NOT NULL DEFAULT 1 column",
+        "backend/app/db/init.py — idempotent ALTER TABLE stories ADD COLUMN source_diversity REAL NOT NULL DEFAULT 1; SCHEMA_VERSION bumped",
+        "backend/app/models.py — StoryResponse gains source_diversity: float = 1.0",
+        "frontend/components/StoryCard.tsx — show amber 'low diversity' badge when source_diversity < 0.4 AND source_count >= 3",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 28,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-029",
+      "title": "Keyword hit rate stats per watchlist entry",
+      "description": "As a user, I want to see which keywords in my watchlist are actually triggering matches so I can remove dead ones and add better ones.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add GET /api/watchlist/{id}/stats returning {keyword_counts: {keyword: count}, total_stories_7d: int, total_items_7d: int} using matched_keywords column on items over last 7 days",
+        "frontend/app/watchlist/page.tsx — when a watchlist entry is expanded, show each keyword with its 7-day match count; keywords with 0 matches shown in muted red",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 29,
+      "passes": false,
+      "notes": "Requires US-012 (matched_keywords on items).",
+      "dependsOn": [
+        "US-012"
+      ]
+    },
+    {
+      "id": "US-030",
+      "title": "Mobile PWA support",
+      "description": "As a user, I want to install Signal Watcher on my phone's home screen and receive native push notifications so I can monitor stories without keeping a browser tab open.",
+      "acceptanceCriteria": [
+        "frontend/public/manifest.json — create with name='Signal Watcher', short_name='Signal', display='standalone', background_color='#18181b', theme_color='#18181b', icons with 192x192 and 512x512 entries",
+        "frontend/app/layout.tsx — add <link rel='manifest' href='/manifest.json' /> and apple-mobile-web-app-capable meta tags",
+        "frontend/public/ — add signal-watcher-192.png and signal-watcher-512.png app icons",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes"
+      ],
+      "priority": 30,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-031",
+      "title": "Story export to CSV",
+      "description": "As a user, I want to export stories to CSV filtered by watchlist topic and date range so I can analyse or share data outside the app.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add GET /api/stories/export?watchlist_id=&from_date=&to_date= streaming a CSV response with headers: id, headline, confidence, source_count, trust_score, first_seen_at, updated_at, matched_topics; Content-Type: text/csv; Content-Disposition: attachment; filename=signal-watcher-export.csv",
+        "frontend/app/page.tsx — add Export button in feed header; clicking opens a small modal with watchlist dropdown, from/to date pickers, and Download button that calls the export endpoint",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 31,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-23T03:24:56.809Z"
+    "updatedAt": "2026-12-23T15:58:29.656Z"
   }
 }
