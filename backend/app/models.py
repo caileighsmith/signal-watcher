@@ -208,3 +208,12 @@ class DigestTopicResult(BaseModel):
 class DigestResponse(BaseModel):
     topics: list[DigestTopicResult]
     generated_at: str
+
+
+# ── Watchlist temperature ───────────────────────────────────────────────────────
+
+class WatchlistTemperature(BaseModel):
+    watchlist_id: int
+    stories_last_2h: int
+    avg_daily_per_2h: float
+    ratio: float

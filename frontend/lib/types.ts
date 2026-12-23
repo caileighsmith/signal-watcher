@@ -125,3 +125,10 @@ export interface DigestResponse {
   topics: DigestTopicResult[];
   generated_at: string;
 }
+
+export interface WatchlistTemperature {
+  watchlist_id: number;
+  stories_last_2h: number;
+  avg_daily_per_2h: number;
+  ratio: number;
+}

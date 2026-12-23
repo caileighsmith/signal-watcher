@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 
-import type { StoryResponse, WatchlistEntry } from "@/lib/types";
+import type { StoryResponse, WatchlistEntry, WatchlistTemperature } from "@/lib/types";
 import { api } from "@/lib/api";
 import { StoryCard } from "@/components/StoryCard";
 import {
@@ -47,6 +47,7 @@ export default function LiveFeedPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [silenceAlerts, setSilenceAlerts] = useState<SilenceBanner[]>([]);
   const [trendAlerts, setTrendAlerts] = useState<TrendBanner[]>([]);
+  const [temperatureMap, setTemperatureMap] = useState<Record<number, WatchlistTemperature>>({});
 
   const [filterConfidence, setFilterConfidence] = useState(() =>
     typeof window !== "undefined" ? (localStorage.getItem("sw_filter_confidence") ?? "") : ""
@@ -124,7 +125,18 @@ export default function LiveFeedPage() {
     };
   }, [filterConfidence, filterWatchlistId]);
 
-  // Load watchlist entries for the filter dropdown
+  async function fetchTemperature() {
+    try {
+      const temps = await api.watchlist.temperature();
+      const map: Record<number, WatchlistTemperature> = {};
+      for (const t of temps) map[t.watchlist_id] = t;
+      setTemperatureMap(map);
+    } catch {
+      // non-critical — ignore errors
+    }
+  }
+
+  // Load watchlist entries for the filter chips
   useEffect(() => {
     api.watchlist.list().then((entries) => {
       setWatchlistEntries(entries as WatchlistEntry[]);
@@ -132,6 +144,7 @@ export default function LiveFeedPage() {
       setWatchlistNames(names);
       watchlistNamesRef.current = names;
     });
+    void fetchTemperature();
   }, []);
 
   // SSE stream — lives for the full page lifetime
@@ -170,12 +183,14 @@ export default function LiveFeedPage() {
       );
     };
 
-    es.addEventListener("story_created", (e: MessageEvent) =>
-      handleStory(JSON.parse(e.data as string))
-    );
-    es.addEventListener("story_updated", (e: MessageEvent) =>
-      handleStory(JSON.parse(e.data as string))
-    );
+    es.addEventListener("story_created", (e: MessageEvent) => {
+      handleStory(JSON.parse(e.data as string));
+      void fetchTemperature();
+    });
+    es.addEventListener("story_updated", (e: MessageEvent) => {
+      handleStory(JSON.parse(e.data as string));
+      void fetchTemperature();
+    });
     es.addEventListener("silence_alert", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as {
         watchlist_id: number;
@@ -279,21 +294,29 @@ export default function LiveFeedPage() {
           ))}
         </select>
 
-        <select
-          value={filterWatchlistId}
-          onChange={(e) => {
-            setFilterWatchlistId(e.target.value);
-            localStorage.setItem("sw_filter_watchlist", e.target.value);
-          }}
-          className="rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
-        >
-          <option value="">All topics</option>
-          {watchlistEntries.map((e) => (
-            <option key={e.id} value={String(e.id)}>
+        {watchlistEntries.map((e) => {
+          const temp = temperatureMap[e.id];
+          const isActive = filterWatchlistId === String(e.id);
+          return (
+            <button
+              key={e.id}
+              onClick={() => {
+                const next = isActive ? "" : String(e.id);
+                setFilterWatchlistId(next);
+                localStorage.setItem("sw_filter_watchlist", next);
+              }}
+              className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-zinc-600 ${isActive ? "bg-zinc-600 text-zinc-100" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"}`}
+            >
+              {temp && temp.ratio > 2 && (
+                <span className="h-1.5 w-1.5 rounded-full bg-red-500" title="Hot topic" />
+              )}
+              {temp && temp.ratio < 0.3 && (
+                <span className="h-1.5 w-1.5 rounded-full bg-blue-400" title="Cold topic" />
+              )}
               {e.name}
-            </option>
-          ))}
-        </select>
+            </button>
+          );
+        })}
 
         {(filterConfidence || filterWatchlistId) && (
           <button

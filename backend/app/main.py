@@ -62,6 +62,7 @@ from .models import (
     WatchlistEntry,
     WatchlistGenerateRequest,
     WatchlistGenerateResponse,
+    WatchlistTemperature,
     WatchlistUpdate,
 )
 from .pipeline import Pipeline
@@ -546,6 +547,11 @@ def _pipeline(request: Request) -> Pipeline:
 @app.get("/api/watchlist", response_model=list[WatchlistEntry])
 async def list_watchlist(request: Request) -> list[WatchlistEntry]:
     return _repo(request).get_watchlist()
+
+
+@app.get("/api/watchlist/temperature", response_model=list[WatchlistTemperature])
+async def watchlist_temperature(request: Request) -> list[WatchlistTemperature]:
+    return [WatchlistTemperature(**item) for item in _repo(request).get_watchlist_temperature()]
 
 
 @app.post("/api/watchlist", response_model=WatchlistEntry, status_code=201)

@@ -7,6 +7,7 @@ import type {
   WatchlistCreate,
   WatchlistEntry,
   WatchlistGenerateResponse,
+  WatchlistTemperature,
 } from "./types";
 
 // Relative path — Next.js rewrites /api/* → backend (see next.config.ts).
@@ -54,6 +55,7 @@ export const api = {
   },
   watchlist: {
     list: () => get<WatchlistEntry[]>("/api/watchlist"),
+    temperature: () => get<WatchlistTemperature[]>("/api/watchlist/temperature"),
     create: (body: WatchlistCreate) => post<WatchlistEntry>("/api/watchlist", body),
     update: (id: number, body: Partial<WatchlistCreate & { enabled: boolean }>) =>
       put<WatchlistEntry>(`/api/watchlist/${id}`, body),

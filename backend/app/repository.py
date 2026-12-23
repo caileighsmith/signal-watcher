@@ -528,6 +528,38 @@ class Repository:
                 break
         return result
 
+    def get_watchlist_temperature(self) -> list[dict[str, Any]]:
+        """Calculate temperature (story rate vs baseline) for each watchlist entry."""
+        entries = self.get_watchlist()
+        now = datetime.now(UTC)
+        cutoff_2h = (now - timedelta(hours=2)).isoformat()
+        cutoff_7d = (now - timedelta(days=7)).isoformat()
+
+        rows_7d = self.db.execute(
+            "SELECT matched_watchlist_ids, updated_at FROM stories WHERE updated_at >= ?",
+            (cutoff_7d,),
+        ).fetchall()
+
+        result = []
+        for entry in entries:
+            stories_last_2h = 0
+            stories_last_7d = 0
+            for row in rows_7d:
+                wl_ids: list[int] = json.loads(row["matched_watchlist_ids"])
+                if entry.id in wl_ids:
+                    stories_last_7d += 1
+                    if row["updated_at"] >= cutoff_2h:
+                        stories_last_2h += 1
+            avg_daily_per_2h = stories_last_7d / 84  # 7d × 12 two-hour windows
+            ratio = stories_last_2h / max(avg_daily_per_2h, 1)
+            result.append({
+                "watchlist_id": entry.id,
+                "stories_last_2h": stories_last_2h,
+                "avg_daily_per_2h": avg_daily_per_2h,
+                "ratio": ratio,
+            })
+        return result
+
     def get_trending_entities(self, since_iso: str, min_stories: int = 5) -> list[dict]:
         rows = self.db.execute(
             """
