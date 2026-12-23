@@ -47,7 +47,15 @@ make lint       # ruff + mypy + tsc
 docker compose up --build   # Docker
 ```
 
+## Git workflow
+
+- **Never commit directly to `main`**. All work goes on a feature branch.
+- Branch naming: `feat/<short-description>` for features, `fix/<short-description>` for bugs.
+- ralph-tui tasks use the `branchName` from `tasks/prd.json` (currently `ralph/signal-watcher-improvements`) — each story gets implemented on that branch, then a PR is raised into `main` when a logical group is done.
+- PR before merging — even solo. Keeps history clean and makes it easy to revert.
+- Commit message format: `feat:`, `fix:`, `chore:` prefix, one line summary, blank line, then detail if needed.
+
 ## What's pending
 
 - Playwright e2e test
-- AI mode (classifier is a no-op stub)
+- AI classifier is opt-in (set mode=ai in Settings); Anthropic and OpenAI providers are stubs
