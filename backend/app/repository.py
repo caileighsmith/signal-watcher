@@ -456,6 +456,13 @@ class Repository:
         )
         self.db.commit()
 
+    def get_story_count_since(self, watchlist_id: int, since_iso: str) -> int:
+        rows = self.db.execute(
+            "SELECT matched_watchlist_ids FROM stories WHERE updated_at >= ?",
+            (since_iso,),
+        ).fetchall()
+        return sum(1 for r in rows if watchlist_id in json.loads(r["matched_watchlist_ids"]))
+
     def prune_old_items(self, days: int) -> int:
         cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
         cur = self.db.execute("DELETE FROM items WHERE seen_at < ?", (cutoff,))

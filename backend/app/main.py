@@ -4,6 +4,7 @@ import logging
 import logging.config
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -31,6 +32,7 @@ from .demo import FIXTURE_ITEMS, run_demo
 from .models import (
     AppSettings,
     DemoInjectRequest,
+    SilenceAlert,
     SourceUpdate,
     StoryListResponse,
     StoryWithItems,
@@ -169,6 +171,35 @@ async def _prune_loop(repo: Repository) -> None:
         await asyncio.sleep(86_400)  # run again in 24 h
 
 
+async def _silence_check_loop(repo: Repository) -> None:
+    await asyncio.sleep(10)  # let collectors settle on startup
+    while True:
+        try:
+            entries = repo.get_watchlist_enabled()
+            now = datetime.now(UTC)
+            since_7d = (now - timedelta(days=7)).isoformat()
+            since_24h = (now - timedelta(hours=24)).isoformat()
+            for entry in entries:
+                count_7d = repo.get_story_count_since(entry.id, since_7d)
+                avg_daily = count_7d / 7
+                count_today = repo.get_story_count_since(entry.id, since_24h)
+                if count_today == 0 and avg_daily > 2:
+                    await _broadcast(
+                        "silence_alert",
+                        SilenceAlert(
+                            watchlist_id=entry.id,
+                            watchlist_name=entry.name,
+                            avg_daily=round(avg_daily, 1),
+                        ),
+                    )
+                    log.info(
+                        "silence_alert for '%s' (avg_daily=%.1f)", entry.name, avg_daily
+                    )
+        except Exception as exc:
+            log.warning("silence_check error: %s", exc)
+        await asyncio.sleep(3600)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     conn = init_db(config.db_path)
@@ -200,6 +231,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     prune_task: asyncio.Task[None] = asyncio.create_task(
         _prune_loop(repo), name="prune_scheduler"
     )
+    silence_task: asyncio.Task[None] = asyncio.create_task(
+        _silence_check_loop(repo), name="silence_checker"
+    )
 
     if config.demo_mode:
         log.info("Demo mode active")
@@ -210,7 +244,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     for task in _collector_tasks_by_id.values():
         task.cancel()
     prune_task.cancel()
-    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, return_exceptions=True)
+    silence_task.cancel()
+    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, silence_task, return_exceptions=True)
     _collector_tasks_by_id.clear()
     log.info("Shutdown complete")
 

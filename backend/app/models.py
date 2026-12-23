@@ -169,3 +169,11 @@ class WatchlistGenerateResponse(BaseModel):
     keywords: list[str]
     must_include: list[str] = []
     exclude: list[str] = []
+
+
+# ── Silence alert ──────────────────────────────────────────────────────────────
+
+class SilenceAlert(BaseModel):
+    watchlist_id: int
+    watchlist_name: str
+    avg_daily: float

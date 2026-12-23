@@ -23,6 +23,13 @@ const CONFIDENCE_OPTIONS = [
 ];
 
 export default function LiveFeedPage() {
+  interface SilenceBanner {
+    id: string;
+    watchlist_id: number;
+    watchlist_name: string;
+    avg_daily: number;
+  }
+
   const [stories, setStories] = useState<StoryResponse[]>([]);
   const [watchlistEntries, setWatchlistEntries] = useState<WatchlistEntry[]>([]);
   const [watchlistNames, setWatchlistNames] = useState<Record<number, string>>({});
@@ -30,6 +37,7 @@ export default function LiveFeedPage() {
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [silenceAlerts, setSilenceAlerts] = useState<SilenceBanner[]>([]);
 
   const [filterConfidence, setFilterConfidence] = useState(() =>
     typeof window !== "undefined" ? (localStorage.getItem("sw_filter_confidence") ?? "") : ""
@@ -159,6 +167,18 @@ export default function LiveFeedPage() {
     es.addEventListener("story_updated", (e: MessageEvent) =>
       handleStory(JSON.parse(e.data as string))
     );
+    es.addEventListener("silence_alert", (e: MessageEvent) => {
+      const data = JSON.parse(e.data as string) as {
+        watchlist_id: number;
+        watchlist_name: string;
+        avg_daily: number;
+      };
+      const alertId = `${data.watchlist_id}-${Date.now()}`;
+      setSilenceAlerts((prev) => [...prev, { ...data, id: alertId }]);
+      setTimeout(() => {
+        setSilenceAlerts((prev) => prev.filter((a) => a.id !== alertId));
+      }, 30_000);
+    });
 
     return () => es.close();
   }, []);
@@ -269,6 +289,23 @@ export default function LiveFeedPage() {
           </button>
         )}
       </div>
+
+      {silenceAlerts.map((alert) => (
+        <div
+          key={alert.id}
+          className="mb-3 flex items-center justify-between rounded bg-amber-900/40 px-4 py-2 text-sm text-amber-300"
+        >
+          <span>
+            No new stories for <strong>{alert.watchlist_name}</strong> — usually sees ~{Math.round(alert.avg_daily)}/day
+          </span>
+          <button
+            onClick={() => setSilenceAlerts((prev) => prev.filter((a) => a.id !== alert.id))}
+            className="ml-4 text-amber-400 hover:text-amber-200"
+          >
+            ×
+          </button>
+        </div>
+      ))}
 
       {error && (
         <div className="mb-4 rounded bg-red-900/40 p-3 text-sm text-red-300">
