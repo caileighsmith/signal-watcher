@@ -329,6 +329,14 @@ class Repository:
         events = self.get_story_events(story_id)
         return StoryWithItems(**story.model_dump(), items=[_row_to_item(r) for r in item_rows], events=events)
 
+    def get_cold_widely_reported_stories(self, before_iso: str) -> list[StoryResponse]:
+        """Stories with confidence='widely_reported' whose updated_at is older than before_iso."""
+        rows = self.db.execute(
+            "SELECT * FROM stories WHERE confidence = 'widely_reported' AND updated_at < ?",
+            (before_iso,),
+        ).fetchall()
+        return [_row_to_story(row, self.db) for row in rows]
+
     def get_recent_stories_for_clustering(
         self, watchlist_ids: list[int], since_iso: str
     ) -> list[StoryResponse]:

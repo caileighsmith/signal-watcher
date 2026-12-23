@@ -97,6 +97,9 @@ _trend_fired_at: dict[str, datetime] = {}
 # Tracks the last "YYYY-MM-DDTHH:MM" key the daily digest was sent to prevent double-posting
 _last_digest_fired_key: str = ""
 
+# Story IDs that have already received a "went cold" Slack alert (in-memory, resets on restart)
+_cold_story_alerted: set[int] = set()
+
 
 _CONFIDENCE_RANK = {"unconfirmed": 0, "multiple": 1, "widely_reported": 2}
 
@@ -399,6 +402,33 @@ async def _digest_scheduler_loop(repo: Repository) -> None:
         await asyncio.sleep(60)
 
 
+async def _cold_story_loop(repo: Repository) -> None:
+    await asyncio.sleep(60)  # let collectors settle on startup
+    while True:
+        try:
+            if config.slack_webhook_url:
+                now = datetime.now(UTC)
+                before_12h = (now - timedelta(hours=12)).isoformat()
+                cold_stories = repo.get_cold_widely_reported_stories(before_12h)
+                for story in cold_stories:
+                    if story.id not in _cold_story_alerted:
+                        _cold_story_alerted.add(story.id)
+                        text = (
+                            f"Story went cold: {story.headline} — "
+                            f"no new sources in 12h (had {story.source_count} sources)"
+                        )
+                        await _fire_and_forget_slack(config.slack_webhook_url, text)
+                        log.info(
+                            "cold_story_alert: story_id=%d headline='%s' sources=%d",
+                            story.id,
+                            story.headline,
+                            story.source_count,
+                        )
+        except Exception as exc:
+            log.warning("cold_story_loop error: %s", exc)
+        await asyncio.sleep(3600)  # run every hour
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     conn = init_db(config.db_path)
@@ -469,6 +499,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     digest_task: asyncio.Task[None] = asyncio.create_task(
         _digest_scheduler_loop(repo), name="digest_scheduler"
     )
+    cold_story_task: asyncio.Task[None] = asyncio.create_task(
+        _cold_story_loop(repo), name="cold_story_checker"
+    )
 
     if config.demo_mode:
         log.info("Demo mode active")
@@ -482,7 +515,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     silence_task.cancel()
     trend_task.cancel()
     digest_task.cancel()
-    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, silence_task, trend_task, digest_task, return_exceptions=True)
+    cold_story_task.cancel()
+    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, silence_task, trend_task, digest_task, cold_story_task, return_exceptions=True)
     _collector_tasks_by_id.clear()
     log.info("Shutdown complete")
 
