@@ -1,0 +1,53 @@
+# Signal Watcher — Claude instructions
+
+Local-only news/social monitoring app. Surfaces free public data sources matching a watchlist into a live feed. No paid APIs, no accounts required in standard mode.
+
+## Security rules (never break these)
+
+- **Keys**: API keys must never be logged, stored in SQLite, or sent to the frontend. The frontend may only learn whether a key is configured (boolean). Keys live in `backend/.env` only.
+- **Untrusted content**: All fetched content (RSS, Bluesky, Reddit, etc.) is untrusted text. Never render it as HTML (`dangerouslySetInnerHTML` is banned), never execute it, never put it in a shell command or file path.
+- **Network binding**: Both servers bind to `127.0.0.1` only in local dev. In Docker, containers bind to `0.0.0.0` internally but ports are published to `127.0.0.1` on the host only.
+- **Frontend/backend split**: The browser only ever talks to the Next.js server. Next.js rewrites `/api/*` → backend server-side. No cross-origin fetch from the browser.
+
+## Stack
+
+**Backend**: Python 3.12, FastAPI, SQLite (`sqlite3` stdlib — no ORM), Pydantic v2, `sse-starlette`, `websockets`, `httpx`, `feedparser`. Managed with `uv`.
+
+**Frontend**: Next.js 15 App Router, TypeScript, Tailwind CSS. API calls use relative paths — Next.js proxies to backend via rewrites in `next.config.ts`.
+
+**Database**: Single SQLite file at `backend/data/signal_watcher.db`. WAL mode. Schema versioned in `backend/app/db/init.py` (`SCHEMA_VERSION`). Migrations are incremental `ALTER TABLE` steps — always make them idempotent (check `PRAGMA table_info` before altering).
+
+**Package management**: Always use `uv` (not pip) for Python. `uv run` to execute, `uv sync` to install.
+
+## Key conventions
+
+- Confidence levels: `unconfirmed` (1 source or social-only) → `multiple` (2+ with ≥1 non-social) → `widely_reported` (3+ with ≥1 non-social). Social sources: `reddit`, `bluesky`.
+- Near-duplicate clustering uses Jaccard similarity ≥ 0.6 on normalised token sets, 48 h window.
+- Cursor-based pagination uses strict `<` on `updated_at` (not `<=`).
+- SSE broadcast via in-process `asyncio.Queue` list — no Redis, no external broker.
+
+## Collectors
+
+| Source | Status | Notes |
+|--------|--------|-------|
+| RSS News | Active | httpx + feedparser, ETag caching |
+| Google News | Active | RSS search queries per watchlist entry |
+| Hacker News | Active | Algolia search API per watchlist entry, no auth |
+| Bluesky | Active | Jetstream WebSocket, pre-filter before DB work |
+| SEC EDGAR | Active | 8-K Atom feed, requires `CONTACT_EMAIL` in `.env` |
+
+## Running
+
+```bash
+make dev        # local: backend :8000 + frontend :3000
+make demo       # same but with fixture data injected, no internet needed
+make test       # pytest (backend)
+make lint       # ruff + mypy + tsc
+
+docker compose up --build   # Docker
+```
+
+## What's pending
+
+- Playwright e2e test
+- AI mode (classifier is a no-op stub)

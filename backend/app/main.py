@@ -1,0 +1,425 @@
+import asyncio
+import json
+import logging
+import logging.config
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from sse_starlette.sse import EventSourceResponse
+
+from .collectors.base import SourceHealth
+from .collectors.bluesky import SOURCE_DISPLAY as BS_DISPLAY
+from .collectors.bluesky import SOURCE_ID as BS_ID
+from .collectors.bluesky import BlueskyCollector
+from .collectors.google_news import SOURCE_DISPLAY as GN_DISPLAY
+from .collectors.google_news import SOURCE_ID as GN_ID
+from .collectors.google_news import GoogleNewsCollector
+from .collectors.hacker_news import SOURCE_DISPLAY as HN_DISPLAY
+from .collectors.hacker_news import SOURCE_ID as HN_ID
+from .collectors.hacker_news import HackerNewsCollector
+from .collectors.rss_news import SOURCE_DISPLAY, SOURCE_ID, RSSNewsCollector
+from .collectors.sec_edgar import SOURCE_DISPLAY as EDGAR_DISPLAY
+from .collectors.sec_edgar import SOURCE_ID as EDGAR_ID
+from .collectors.sec_edgar import SECEdgarCollector
+from .config import config
+from .db.init import init_db
+from .demo import FIXTURE_ITEMS, run_demo
+from .models import (
+    AppSettings,
+    DemoInjectRequest,
+    SourceUpdate,
+    StoryListResponse,
+    StoryWithItems,
+    WatchlistCreate,
+    WatchlistEntry,
+    WatchlistUpdate,
+)
+from .classifier import get_provider
+from .pipeline import Pipeline
+from .repository import Repository
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger(__name__)
+
+# ── Global state ───────────────────────────────────────────────────────────────
+
+_sse_queues: list[asyncio.Queue[dict[str, Any]]] = []
+
+_health_registry: dict[str, SourceHealth] = {
+    SOURCE_ID: SourceHealth(source_id=SOURCE_ID, source_name=SOURCE_DISPLAY, poll_interval=300),
+    GN_ID: SourceHealth(source_id=GN_ID, source_name=GN_DISPLAY, poll_interval=300),
+    HN_ID: SourceHealth(source_id=HN_ID, source_name=HN_DISPLAY, poll_interval=300),
+    BS_ID: SourceHealth(source_id=BS_ID, source_name=BS_DISPLAY, poll_interval=None),
+    EDGAR_ID: SourceHealth(source_id=EDGAR_ID, source_name=EDGAR_DISPLAY, poll_interval=600, enabled=False),
+}
+
+_collector_tasks: list[asyncio.Task[None]] = []
+
+
+async def _broadcast(event_type: str, story: Any) -> None:
+    msg: dict[str, Any] = {"event": event_type, "data": story.model_dump()}
+    dead = []
+    for q in _sse_queues:
+        try:
+            q.put_nowait(msg)
+        except asyncio.QueueFull:
+            dead.append(q)
+    for q in dead:
+        if q in _sse_queues:
+            _sse_queues.remove(q)
+
+
+# ── Lifespan ───────────────────────────────────────────────────────────────────
+
+async def _prune_loop(repo: Repository) -> None:
+    await asyncio.sleep(60)  # let collectors settle on startup
+    while True:
+        try:
+            settings = repo.get_settings()
+            removed = repo.prune_old_items(settings.prune_days)
+            if removed:
+                log.info("pruned %d old items (retention=%d days)", removed, settings.prune_days)
+        except Exception as exc:
+            log.warning("prune error: %s", exc)
+        await asyncio.sleep(86_400)  # run again in 24 h
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    conn = init_db(config.db_path)
+    repo = Repository(conn)
+    repo.seed_watchlist_if_empty()
+
+    settings = repo.get_settings()
+    ai_provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if ai_provider is not None:
+        log.info("AI provider configured: %s / %s", settings.ai_provider, settings.ai_model)
+    pipeline = Pipeline(repo, _broadcast, provider=ai_provider)
+    app.state.repo = repo
+    app.state.pipeline = pipeline
+    rss_cfg = settings.sources.get("rss_news", {})
+
+    if rss_cfg.get("enabled", True) and not config.demo_mode:
+        health = _health_registry[SOURCE_ID]
+        health.enabled = True
+        health.poll_interval = int(rss_cfg.get("poll_interval", 300))
+        collector = RSSNewsCollector(pipeline, health)
+        feeds: list[dict[str, str]] = rss_cfg.get("feeds", [])
+        task: asyncio.Task[None] = asyncio.create_task(
+            collector.run(feeds, health.poll_interval),
+            name="rss_news_collector",
+        )
+        _collector_tasks.append(task)
+        log.info("RSS news collector started, %d feeds, interval=%ds", len(feeds), health.poll_interval)
+
+    gn_cfg = settings.sources.get("google_news", {})
+    if gn_cfg.get("enabled", True) and not config.demo_mode:
+        gn_health = _health_registry[GN_ID]
+        gn_health.enabled = True
+        gn_health.poll_interval = int(gn_cfg.get("poll_interval", 300))
+        gn_collector = GoogleNewsCollector(pipeline, repo, gn_health)
+        gn_task: asyncio.Task[None] = asyncio.create_task(
+            gn_collector.run(gn_health.poll_interval),
+            name="google_news_collector",
+        )
+        _collector_tasks.append(gn_task)
+        log.info("Google News collector started, interval=%ds", gn_health.poll_interval)
+
+    hn_cfg = settings.sources.get("hacker_news", {})
+    if hn_cfg.get("enabled", True) and not config.demo_mode:
+        hn_health = _health_registry[HN_ID]
+        hn_health.enabled = True
+        hn_health.poll_interval = int(hn_cfg.get("poll_interval", 300))
+        hn_collector = HackerNewsCollector(pipeline, repo, hn_health)
+        hn_task: asyncio.Task[None] = asyncio.create_task(
+            hn_collector.run(hn_health.poll_interval),
+            name="hacker_news_collector",
+        )
+        _collector_tasks.append(hn_task)
+        log.info("Hacker News collector started, interval=%ds", hn_health.poll_interval)
+
+    bs_cfg = settings.sources.get("bluesky", {})
+    if bs_cfg.get("enabled", True) and not config.demo_mode:
+        bs_health = _health_registry[BS_ID]
+        bs_health.enabled = True
+        bs_collector = BlueskyCollector(pipeline, repo, bs_health)
+        bs_task: asyncio.Task[None] = asyncio.create_task(
+            bs_collector.run(),
+            name="bluesky_collector",
+        )
+        _collector_tasks.append(bs_task)
+        log.info("Bluesky collector started")
+
+    edgar_cfg = settings.sources.get("sec_edgar", {})
+    if edgar_cfg.get("enabled", True) and not config.demo_mode:
+        if not config.contact_email:
+            log.warning(
+                "SEC EDGAR collector not started — set CONTACT_EMAIL in backend/.env "
+                "(required by SEC for all automated requests)"
+            )
+        else:
+            edgar_health = _health_registry[EDGAR_ID]
+            edgar_health.enabled = True
+            edgar_health.poll_interval = int(edgar_cfg.get("poll_interval", 600))
+            edgar_collector = SECEdgarCollector(pipeline, edgar_health, config.contact_email)
+            edgar_task: asyncio.Task[None] = asyncio.create_task(
+                edgar_collector.run(edgar_health.poll_interval),
+                name="sec_edgar_collector",
+            )
+            _collector_tasks.append(edgar_task)
+            log.info("SEC EDGAR collector started, interval=%ds", edgar_health.poll_interval)
+
+    prune_task: asyncio.Task[None] = asyncio.create_task(
+        _prune_loop(repo), name="prune_scheduler"
+    )
+    _collector_tasks.append(prune_task)
+
+    if config.demo_mode:
+        log.info("Demo mode active")
+        asyncio.create_task(run_demo(pipeline))
+
+    yield
+
+    for task in _collector_tasks:
+        task.cancel()
+    await asyncio.gather(*_collector_tasks, return_exceptions=True)
+    _collector_tasks.clear()
+    log.info("Shutdown complete")
+
+
+# ── App ────────────────────────────────────────────────────────────────────────
+
+app = FastAPI(title="Signal Watcher", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:3000", "http://localhost:3000"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _repo(request: Request) -> Repository:
+    return request.app.state.repo  # type: ignore[no-any-return]
+
+
+def _pipeline(request: Request) -> Pipeline:
+    return request.app.state.pipeline  # type: ignore[no-any-return]
+
+
+# ── Watchlist ──────────────────────────────────────────────────────────────────
+
+@app.get("/api/watchlist", response_model=list[WatchlistEntry])
+async def list_watchlist(request: Request) -> list[WatchlistEntry]:
+    return _repo(request).get_watchlist()
+
+
+@app.post("/api/watchlist", response_model=WatchlistEntry, status_code=201)
+async def create_watchlist_entry(request: Request, body: WatchlistCreate) -> WatchlistEntry:
+    return _repo(request).create_watchlist_entry(
+        name=body.name,
+        keywords=body.keywords,
+        must_include=body.must_include,
+        exclude=body.exclude,
+        enabled=body.enabled,
+    )
+
+
+@app.put("/api/watchlist/{entry_id}", response_model=WatchlistEntry)
+async def update_watchlist_entry(
+    request: Request, entry_id: int, body: WatchlistUpdate
+) -> WatchlistEntry:
+    updates = body.model_dump(exclude_none=True)
+    entry = _repo(request).update_watchlist_entry(entry_id, **updates)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Watchlist entry not found")
+    return entry
+
+
+@app.delete("/api/watchlist/{entry_id}", status_code=204)
+async def delete_watchlist_entry(request: Request, entry_id: int) -> None:
+    if not _repo(request).delete_watchlist_entry(entry_id):
+        raise HTTPException(status_code=404, detail="Watchlist entry not found")
+
+
+# ── Stories ────────────────────────────────────────────────────────────────────
+
+@app.get("/api/stories", response_model=StoryListResponse)
+async def list_stories(
+    request: Request,
+    watchlist_id: int | None = None,
+    confidence: str | None = None,
+    source: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    page: int = 1,
+    limit: int = 50,
+) -> StoryListResponse:
+    if page < 1:
+        page = 1
+    if limit < 1 or limit > 200:
+        limit = 50
+    stories, total = _repo(request).list_stories(
+        watchlist_id=watchlist_id,
+        confidence=confidence,
+        source=source,
+        since=since,
+        until=until,
+        page=page,
+        limit=limit,
+    )
+    return StoryListResponse(stories=stories, total=total, page=page, limit=limit)
+
+
+@app.get("/api/stories/{story_id}", response_model=StoryWithItems)
+async def get_story(request: Request, story_id: int) -> StoryWithItems:
+    story = _repo(request).get_story_with_items(story_id)
+    if story is None:
+        raise HTTPException(status_code=404, detail="Story not found")
+    return story
+
+
+# ── SSE stream ─────────────────────────────────────────────────────────────────
+
+@app.get("/api/stream")
+async def stream(request: Request) -> EventSourceResponse:
+    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=200)
+    _sse_queues.append(q)
+
+    async def generator() -> AsyncGenerator[dict[str, Any], None]:
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    msg = await asyncio.wait_for(q.get(), timeout=25.0)
+                    yield {"event": msg["event"], "data": json.dumps(msg["data"])}
+                except TimeoutError:
+                    yield {"event": "ping", "data": ""}
+        finally:
+            if q in _sse_queues:
+                _sse_queues.remove(q)
+
+    return EventSourceResponse(generator())
+
+
+# ── Sources / health ───────────────────────────────────────────────────────────
+
+@app.get("/api/sources")
+async def list_sources() -> list[dict[str, Any]]:
+    return [
+        {
+            "source_id": h.source_id,
+            "source_name": h.source_name,
+            "enabled": h.enabled,
+            "poll_interval": h.poll_interval,
+            "last_success_at": h.last_success_at,
+            "last_error": h.last_error,
+            "last_error_at": h.last_error_at,
+            "items_total": h.items_total,
+            "items_last_hour": h.items_last_hour,
+        }
+        for h in _health_registry.values()
+    ]
+
+
+@app.put("/api/sources/{source_id}")
+async def update_source(
+    request: Request, source_id: str, body: SourceUpdate
+) -> dict[str, Any]:
+    settings = _repo(request).get_settings()
+    src = settings.sources.get(source_id)
+    if src is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    if body.enabled is not None:
+        src["enabled"] = body.enabled
+    if body.poll_interval is not None:
+        src["poll_interval"] = body.poll_interval
+    if body.feeds is not None:
+        src["feeds"] = body.feeds
+
+    settings.sources[source_id] = src
+    _repo(request).save_settings(settings)
+
+    if source_id in _health_registry:
+        if body.enabled is not None:
+            _health_registry[source_id].enabled = body.enabled
+        if body.poll_interval is not None:
+            _health_registry[source_id].poll_interval = body.poll_interval
+
+    return {"ok": True}
+
+
+# ── Settings ───────────────────────────────────────────────────────────────────
+
+@app.get("/api/settings", response_model=AppSettings)
+async def get_settings(request: Request) -> AppSettings:
+    settings = _repo(request).get_settings()
+    # Never expose API keys; only expose whether they're configured
+    return settings
+
+
+@app.put("/api/settings", response_model=AppSettings)
+async def update_settings(request: Request, body: AppSettings) -> AppSettings:
+    _repo(request).save_settings(body)
+    return body
+
+
+@app.get("/api/settings/ai-status")
+async def ai_status() -> dict[str, bool]:
+    return {
+        "anthropic_configured": config.anthropic_configured,
+        "openai_configured": config.openai_configured,
+        "gemini_configured": config.gemini_configured,
+    }
+
+
+@app.post("/api/ai/test")
+async def test_ai_connection(request: Request) -> dict[str, str]:
+    settings = _repo(request).get_settings()
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if provider is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No API key configured for provider '{settings.ai_provider}'. Add it to backend/.env.",
+        )
+    try:
+        response = await provider.complete("What is the weather like in San Francisco today?")
+        return {"response": response}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# ── Demo / test injection ──────────────────────────────────────────────────────
+
+@app.post("/api/demo/inject", status_code=202)
+async def demo_inject(request: Request, body: DemoInjectRequest) -> dict[str, Any]:
+    if not config.demo_mode:
+        raise HTTPException(status_code=403, detail="Demo mode is not enabled")
+    pipeline = _pipeline(request)
+    for raw in body.items:
+        await pipeline.ingest(raw)
+    return {"injected": len(body.items)}
+
+
+@app.get("/api/demo/fixtures")
+async def demo_fixtures() -> dict[str, Any]:
+    if not config.demo_mode:
+        raise HTTPException(status_code=403, detail="Demo mode is not enabled")
+    return {"items": [item.model_dump() for item in FIXTURE_ITEMS]}

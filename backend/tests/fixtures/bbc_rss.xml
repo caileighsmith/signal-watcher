@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>BBC News - World</title>
+    <link>https://www.bbc.co.uk/news/world</link>
+    <description>BBC News - World</description>
+
+    <item>
+      <title>Federal Reserve raises interest rates by 25 basis points</title>
+      <link>https://www.bbc.co.uk/news/articles/fed-rate-001</link>
+      <description>The Federal Reserve raised its benchmark interest rate by 25 basis points, citing persistent inflation.</description>
+      <pubDate>Thu, 17 Dec 2026 10:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.bbc.co.uk/news/articles/fed-rate-001</guid>
+      <author>bbc-economics@bbc.co.uk (Economics Desk)</author>
+    </item>
+
+    <item>
+      <title>US election results certified by Congress after final count</title>
+      <link>https://www.bbc.co.uk/news/articles/election-cert-001</link>
+      <description>Congress has certified the presidential election results following the electoral college vote.</description>
+      <pubDate>Thu, 17 Dec 2026 09:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.bbc.co.uk/news/articles/election-cert-001</guid>
+    </item>
+
+    <item>
+      <title>EU announces landmark AI regulation framework under new AI Act</title>
+      <link>https://www.bbc.co.uk/news/articles/ai-regulation-001</link>
+      <description>The European Union has officially adopted the AI Act, the world&apos;s first comprehensive legal framework for artificial intelligence governance.</description>
+      <pubDate>Thu, 17 Dec 2026 08:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.bbc.co.uk/news/articles/ai-regulation-001</guid>
+    </item>
+
+    <item>
+      <title>Weather update: Storm approaching northeast</title>
+      <link>https://www.bbc.co.uk/news/articles/weather-001</link>
+      <description>A storm system is expected to bring heavy rain to the northeast this weekend.</description>
+      <pubDate>Thu, 17 Dec 2026 07:00:00 GMT</pubDate>
+      <guid isPermaLink="true">https://www.bbc.co.uk/news/articles/weather-001</guid>
+    </item>
+
+  </channel>
+</rss>

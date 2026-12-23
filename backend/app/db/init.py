@@ -1,0 +1,108 @@
+import sqlite3
+from pathlib import Path
+
+SCHEMA_VERSION = 3
+
+_conn: sqlite3.Connection | None = None
+
+
+def get_db() -> sqlite3.Connection:
+    if _conn is None:
+        raise RuntimeError("Database not initialized — call init_db() first")
+    return _conn
+
+
+def init_db(db_path: str) -> sqlite3.Connection:
+    global _conn
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    _create_schema(conn)
+    _apply_migrations(conn)
+    _conn = conn
+    return conn
+
+
+def _create_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS schema_version (
+            version INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS watchlist (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            name         TEXT    NOT NULL,
+            keywords     TEXT    NOT NULL DEFAULT '[]',
+            must_include TEXT    NOT NULL DEFAULT '[]',
+            exclude      TEXT    NOT NULL DEFAULT '[]',
+            enabled      INTEGER NOT NULL DEFAULT 1,
+            created_at   TEXT    NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS stories (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            headline         TEXT    NOT NULL,
+            source_count     INTEGER NOT NULL DEFAULT 1,
+            confidence       TEXT    NOT NULL DEFAULT 'unconfirmed',
+            first_seen_at    TEXT    NOT NULL,
+            updated_at       TEXT    NOT NULL,
+            matched_watchlist_ids TEXT NOT NULL DEFAULT '[]',
+            classifier_cache TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_stories_updated_at ON stories(updated_at);
+
+        CREATE TABLE IF NOT EXISTS items (
+            id                   TEXT    PRIMARY KEY,
+            source               TEXT    NOT NULL,
+            source_name          TEXT    NOT NULL,
+            title                TEXT    NOT NULL,
+            text                 TEXT,
+            url                  TEXT    NOT NULL UNIQUE,
+            author               TEXT,
+            published_at         TEXT,
+            seen_at              TEXT    NOT NULL,
+            latency_seconds      REAL,
+            matched_watchlist_ids TEXT   NOT NULL DEFAULT '[]',
+            story_id             INTEGER REFERENCES stories(id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_items_story_id ON items(story_id);
+        CREATE INDEX IF NOT EXISTS idx_items_seen_at  ON items(seen_at);
+
+        CREATE TABLE IF NOT EXISTS settings (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+    """)
+    # Seed version if table is empty
+    cur = conn.execute("SELECT COUNT(*) FROM schema_version")
+    if cur.fetchone()[0] == 0:
+        conn.execute("INSERT INTO schema_version VALUES (?)", (0,))
+    conn.commit()
+
+
+def _apply_migrations(conn: sqlite3.Connection) -> None:
+    cur = conn.execute("SELECT version FROM schema_version")
+    row = cur.fetchone()
+    version = row[0] if row else 0
+
+    if version < 2:
+        # subreddits column was added here, removed in v3 — just bump version
+        conn.execute("UPDATE schema_version SET version = 2")
+        conn.commit()
+        version = 2
+
+    if version < 3:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(watchlist)").fetchall()}
+        if "subreddits" in existing:
+            conn.execute("ALTER TABLE watchlist DROP COLUMN subreddits")
+        conn.execute("UPDATE schema_version SET version = 3")
+        conn.commit()
+        version = 3
+
+    if version < SCHEMA_VERSION:
+        conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
+        conn.commit()

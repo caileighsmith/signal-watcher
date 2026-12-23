@@ -1,0 +1,134 @@
+import asyncio
+import hashlib
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+
+from .classifier import LLMProvider, get_classifier
+from .keyword import (
+    CLUSTER_WINDOW_HOURS,
+    JACCARD_THRESHOLD,
+    find_matching_entry_ids,
+    jaccard,
+    normalize_tokens,
+)
+from .models import RawItem, StoryResponse
+from .repository import Repository
+
+log = logging.getLogger(__name__)
+
+BroadcastFn = Callable[[str, StoryResponse], Awaitable[None]]
+
+
+def _url_id(url: str) -> str:
+    return hashlib.sha256(url.encode()).hexdigest()[:16]
+
+
+def _parse_latency(published_at: str | None, seen_at: str) -> float | None:
+    if not published_at:
+        return None
+    try:
+        pub = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+        seen = datetime.fromisoformat(seen_at.replace("Z", "+00:00"))
+        delta = (seen - pub).total_seconds()
+        return max(0.0, delta)
+    except (ValueError, TypeError):
+        return None
+
+
+class Pipeline:
+    def __init__(
+        self, repo: Repository, broadcast: BroadcastFn, provider: LLMProvider | None = None
+    ) -> None:
+        self._repo = repo
+        self._broadcast = broadcast
+        self._provider = provider
+        self._lock = asyncio.Lock()
+
+    async def ingest(self, raw: RawItem) -> None:
+        async with self._lock:
+            await self._process(raw)
+
+    async def _process(self, raw: RawItem) -> None:
+        item_id = _url_id(raw.url)
+
+        if self._repo.item_exists(item_id):
+            return
+
+        seen_at = datetime.now(UTC).isoformat()
+        latency = _parse_latency(raw.published_at, seen_at)
+
+        # Keyword match
+        entries = self._repo.get_watchlist_enabled()
+        matched_ids = find_matching_entry_ids(raw.title, raw.text, entries)
+        if not matched_ids:
+            return
+
+        # Find or create story cluster
+        story = self._find_or_create_story(raw, matched_ids, seen_at)
+
+        # Insert item
+        self._repo.insert_item(
+            item_id=item_id,
+            source=raw.source,
+            source_name=raw.source_name,
+            title=raw.title,
+            text=raw.text,
+            url=raw.url,
+            author=raw.author,
+            published_at=raw.published_at,
+            seen_at=seen_at,
+            latency_seconds=latency,
+            matched_watchlist_ids=matched_ids,
+            story_id=story.id,
+        )
+
+        # Recompute story stats
+        updated_story = self._repo.refresh_story_stats(story.id)
+
+        # AI classification (opt-in — only when provider configured and mode=ai)
+        if self._provider is not None and updated_story.classifier_result is None:
+            settings = self._repo.get_settings()
+            if settings.mode == "ai" and updated_story.source_count >= settings.ai_min_sources:
+                classifier = get_classifier("ai", self._provider)
+                matched_entry = next((e for e in entries if e.id in matched_ids), None)
+                if matched_entry is not None:
+                    result = await classifier.classify(updated_story, matched_entry)
+                    self._repo.update_classifier_cache(updated_story.id, result.to_dict())
+                    refreshed = self._repo.get_story(updated_story.id)
+                    if refreshed is not None:
+                        updated_story = refreshed
+
+        event_type = "story_created" if updated_story.source_count == 1 else "story_updated"
+        await self._broadcast(event_type, updated_story)
+        log.info(
+            "ingested item source=%s story_id=%d confidence=%s",
+            raw.source, updated_story.id, updated_story.confidence,
+        )
+
+    def _find_or_create_story(
+        self, raw: RawItem, matched_ids: list[int], seen_at: str
+    ) -> StoryResponse:
+        cutoff = (datetime.now(UTC) - timedelta(hours=CLUSTER_WINDOW_HOURS)).isoformat()
+        candidates = self._repo.get_recent_stories_for_clustering(matched_ids, cutoff)
+
+        item_tokens = normalize_tokens(raw.title)
+        best_story: StoryResponse | None = None
+        best_sim = 0.0
+
+        for candidate in candidates:
+            sim = jaccard(item_tokens, normalize_tokens(candidate.headline))
+            if sim > best_sim:
+                best_sim = sim
+                best_story = candidate
+
+        if best_story and best_sim >= JACCARD_THRESHOLD:
+            return best_story
+
+        return self._repo.create_story(
+            headline=raw.title,
+            source=raw.source,
+            source_name=raw.source_name,
+            first_seen_at=seen_at,
+            matched_watchlist_ids=matched_ids,
+        )

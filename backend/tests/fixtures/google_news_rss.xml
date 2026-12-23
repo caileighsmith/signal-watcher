@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>"federal reserve" OR "FOMC" - Google News</title>
+    <link>https://news.google.com/search?q=federal+reserve+OR+FOMC</link>
+    <description>Google News</description>
+    <language>en-US</language>
+
+    <item>
+      <title>Federal Reserve raises rates by 25 basis points - Financial Times</title>
+      <link>https://news.google.com/rss/articles/CBMiXmh0dHBzOi8vd3d3LmZ0LmNvbS9jb250ZW50L2ZlZC1yYXRlLTIwMjY?oc=5</link>
+      <pubDate>Thu, 17 Dec 2026 10:00:00 GMT</pubDate>
+      <guid isPermaLink="false">CBMiXmh0dHBzOi8vd3d3LmZ0LmNvbS9jb250ZW50L2ZlZC1yYXRlLTIwMjY</guid>
+      <source url="https://www.ft.com">Financial Times</source>
+    </item>
+
+    <item>
+      <title>FOMC decision: Fed signals more hikes ahead - Reuters</title>
+      <link>https://news.google.com/rss/articles/CBMiX2h0dHBzOi8vd3d3LnJldXRlcnMuY29tL21hcmtldHMvZm9tYy0yMDI2?oc=5</link>
+      <pubDate>Thu, 17 Dec 2026 11:00:00 GMT</pubDate>
+      <guid isPermaLink="false">CBMiX2h0dHBzOi8vd3d3LnJldXRlcnMuY29tL21hcmtldHMvZm9tYy0yMDI2</guid>
+      <source url="https://www.reuters.com">Reuters</source>
+    </item>
+
+    <item>
+      <title>Interest rate outlook after Fed meeting - Bloomberg</title>
+      <link>https://news.google.com/rss/articles/CBMiYGh0dHBzOi8vd3d3LmJsb29tYmVyZy5jb20vbmV3cy9mZWQtcmF0ZS0yMDI2?oc=5</link>
+      <pubDate>Thu, 17 Dec 2026 12:00:00 GMT</pubDate>
+      <guid isPermaLink="false">CBMiYGh0dHBzOi8vd3d3LmJsb29tYmVyZy5jb20vbmV3cy9mZWQtcmF0ZS0yMDI2</guid>
+      <source url="https://www.bloomberg.com">Bloomberg</source>
+    </item>
+
+    <!-- Item with no valid link — should be skipped -->
+    <item>
+      <title>Missing link item</title>
+      <guid>not-a-url</guid>
+    </item>
+
+  </channel>
+</rss>

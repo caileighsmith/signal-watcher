@@ -1,0 +1,405 @@
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from typing import Any, TypedDict
+
+from .db.init import get_db
+from .models import AppSettings, ItemResponse, StoryResponse, StoryWithItems, WatchlistEntry
+
+# ── Default settings ───────────────────────────────────────────────────────────
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "mode": "standard",
+    "ai_provider": "gemini",
+    "ai_model": "gemini-2.0-flash",
+    "ai_daily_call_cap": 100,
+    "ai_min_sources": 2,
+    "prune_days": 14,
+    "contact_email": "",
+    "sources": {
+        "rss_news": {
+            "enabled": True,
+            "poll_interval": 300,
+            "feeds": [
+                {"name": "BBC World", "url": "http://feeds.bbci.co.uk/news/world/rss.xml"},
+                {"name": "The Guardian", "url": "https://www.theguardian.com/world/rss"},
+                {"name": "Al Jazeera", "url": "https://www.aljazeera.com/xml/rss/all.xml"},
+                {"name": "NPR News", "url": "https://feeds.npr.org/1001/rss.xml"},
+            ],
+        },
+        "google_news": {"enabled": True, "poll_interval": 300, "feeds": []},
+        "hacker_news": {"enabled": True, "poll_interval": 300, "feeds": []},
+        "bluesky": {"enabled": True, "poll_interval": 0, "feeds": []},
+        "sec_edgar": {"enabled": True, "poll_interval": 600, "feeds": []},
+    },
+}
+
+class _SeedEntry(TypedDict):
+    name: str
+    keywords: list[str]
+    must_include: list[str]
+    exclude: list[str]
+
+
+SEED_WATCHLIST: list[_SeedEntry] = [
+    {
+        "name": "US Elections",
+        "keywords": ["election", "ballot", "voting", "electoral", "congressional", "senate", "house of representatives"],
+        "must_include": [],
+        "exclude": ["local election", "school board"],
+    },
+    {
+        "name": "Fed Rate Decision",
+        "keywords": ["federal reserve", "fed rate", "interest rate", "FOMC", "rate hike", "rate cut", "basis points"],
+        "must_include": [],
+        "exclude": [],
+    },
+    {
+        "name": "AI Regulation",
+        "keywords": ["AI regulation", "artificial intelligence law", "AI act", "AI safety", "AI policy", "AI governance"],
+        "must_include": [],
+        "exclude": [],
+    },
+]
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _row_to_watchlist(row: sqlite3.Row) -> WatchlistEntry:
+    return WatchlistEntry(
+        id=row["id"],
+        name=row["name"],
+        keywords=json.loads(row["keywords"]),
+        must_include=json.loads(row["must_include"]),
+        exclude=json.loads(row["exclude"]),
+        enabled=bool(row["enabled"]),
+        created_at=row["created_at"],
+    )
+
+
+def _row_to_story(row: sqlite3.Row) -> StoryResponse:
+    cache = row["classifier_cache"]
+    return StoryResponse(
+        id=row["id"],
+        headline=row["headline"],
+        source_count=row["source_count"],
+        confidence=row["confidence"],
+        first_seen_at=row["first_seen_at"],
+        updated_at=row["updated_at"],
+        matched_watchlist_ids=json.loads(row["matched_watchlist_ids"]),
+        classifier_result=json.loads(cache) if cache else None,
+    )
+
+
+def _row_to_item(row: sqlite3.Row) -> ItemResponse:
+    return ItemResponse(
+        id=row["id"],
+        source=row["source"],
+        source_name=row["source_name"],
+        title=row["title"],
+        text=row["text"],
+        url=row["url"],
+        author=row["author"],
+        published_at=row["published_at"],
+        seen_at=row["seen_at"],
+        latency_seconds=row["latency_seconds"],
+        matched_watchlist_ids=json.loads(row["matched_watchlist_ids"]),
+        story_id=row["story_id"],
+    )
+
+
+# ── Watchlist ──────────────────────────────────────────────────────────────────
+
+class Repository:
+    def __init__(self, conn: sqlite3.Connection | None = None) -> None:
+        self._conn = conn
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        return self._conn if self._conn is not None else get_db()
+
+    # Watchlist
+
+    def get_watchlist(self) -> list[WatchlistEntry]:
+        rows = self.db.execute("SELECT * FROM watchlist ORDER BY id").fetchall()
+        return [_row_to_watchlist(r) for r in rows]
+
+    def get_watchlist_enabled(self) -> list[WatchlistEntry]:
+        rows = self.db.execute(
+            "SELECT * FROM watchlist WHERE enabled = 1 ORDER BY id"
+        ).fetchall()
+        return [_row_to_watchlist(r) for r in rows]
+
+    def get_watchlist_entry(self, entry_id: int) -> WatchlistEntry | None:
+        row = self.db.execute(
+            "SELECT * FROM watchlist WHERE id = ?", (entry_id,)
+        ).fetchone()
+        return _row_to_watchlist(row) if row else None
+
+    def create_watchlist_entry(
+        self,
+        name: str,
+        keywords: list[str],
+        must_include: list[str],
+        exclude: list[str],
+        enabled: bool,
+    ) -> WatchlistEntry:
+        cur = self.db.execute(
+            """INSERT INTO watchlist (name, keywords, must_include, exclude, enabled, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (name, json.dumps(keywords), json.dumps(must_include), json.dumps(exclude),
+             int(enabled), _now_iso()),
+        )
+        self.db.commit()
+        entry = self.get_watchlist_entry(cur.lastrowid)  # type: ignore[arg-type]
+        assert entry is not None
+        return entry
+
+    def update_watchlist_entry(self, entry_id: int, **fields: Any) -> WatchlistEntry | None:
+        if not fields:
+            return self.get_watchlist_entry(entry_id)
+        col_map = {
+            "name": "name",
+            "keywords": "keywords",
+            "must_include": "must_include",
+            "exclude": "exclude",
+            "enabled": "enabled",
+        }
+        sets, params = [], []
+        for k, v in fields.items():
+            if k in col_map:
+                sets.append(f"{col_map[k]} = ?")
+                params.append(json.dumps(v) if isinstance(v, list) else int(v) if isinstance(v, bool) else v)
+        if not sets:
+            return self.get_watchlist_entry(entry_id)
+        params.append(entry_id)
+        self.db.execute(f"UPDATE watchlist SET {', '.join(sets)} WHERE id = ?", params)
+        self.db.commit()
+        return self.get_watchlist_entry(entry_id)
+
+    def delete_watchlist_entry(self, entry_id: int) -> bool:
+        cur = self.db.execute("DELETE FROM watchlist WHERE id = ?", (entry_id,))
+        self.db.commit()
+        return cur.rowcount > 0
+
+    # Stories
+
+    def item_exists(self, item_id: str) -> bool:
+        row = self.db.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone()
+        return row is not None
+
+    def create_story(
+        self,
+        headline: str,
+        source: str,
+        source_name: str,
+        first_seen_at: str,
+        matched_watchlist_ids: list[int],
+    ) -> StoryResponse:
+        is_social = source == "bluesky"
+        confidence = "unconfirmed" if is_social else "unconfirmed"
+        cur = self.db.execute(
+            """INSERT INTO stories
+               (headline, source_count, confidence, first_seen_at, updated_at, matched_watchlist_ids)
+               VALUES (?, 1, ?, ?, ?, ?)""",
+            (headline, confidence, first_seen_at, first_seen_at,
+             json.dumps(matched_watchlist_ids)),
+        )
+        self.db.commit()
+        story = self.get_story(cur.lastrowid)  # type: ignore[arg-type]
+        assert story is not None
+        return story
+
+    def insert_item(
+        self,
+        item_id: str,
+        source: str,
+        source_name: str,
+        title: str,
+        text: str | None,
+        url: str,
+        author: str | None,
+        published_at: str | None,
+        seen_at: str,
+        latency_seconds: float | None,
+        matched_watchlist_ids: list[int],
+        story_id: int,
+    ) -> None:
+        self.db.execute(
+            """INSERT OR IGNORE INTO items
+               (id, source, source_name, title, text, url, author, published_at,
+                seen_at, latency_seconds, matched_watchlist_ids, story_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (item_id, source, source_name, title, text, url, author, published_at,
+             seen_at, latency_seconds, json.dumps(matched_watchlist_ids), story_id),
+        )
+        self.db.commit()
+
+    def refresh_story_stats(self, story_id: int) -> StoryResponse:
+        rows = self.db.execute(
+            "SELECT source, source_name FROM items WHERE story_id = ?", (story_id,)
+        ).fetchall()
+
+        source_names: set[str] = set()
+        has_non_social = False
+        for row in rows:
+            source_names.add(row["source_name"])
+            if row["source"] != "bluesky":
+                has_non_social = True
+
+        count = len(source_names)
+        if not has_non_social:
+            confidence = "unconfirmed"
+        elif count >= 3:
+            confidence = "widely_reported"
+        elif count >= 2:
+            confidence = "multiple"
+        else:
+            confidence = "unconfirmed"
+
+        # Union of watchlist ids
+        wl_rows = self.db.execute(
+            "SELECT matched_watchlist_ids FROM items WHERE story_id = ?", (story_id,)
+        ).fetchall()
+        wl_ids: set[int] = set()
+        for r in wl_rows:
+            wl_ids.update(json.loads(r["matched_watchlist_ids"]))
+
+        self.db.execute(
+            """UPDATE stories
+               SET source_count = ?, confidence = ?, updated_at = ?, matched_watchlist_ids = ?
+               WHERE id = ?""",
+            (count, confidence, _now_iso(), json.dumps(sorted(wl_ids)), story_id),
+        )
+        self.db.commit()
+        story = self.get_story(story_id)
+        assert story is not None
+        return story
+
+    def get_story(self, story_id: int) -> StoryResponse | None:
+        row = self.db.execute("SELECT * FROM stories WHERE id = ?", (story_id,)).fetchone()
+        return _row_to_story(row) if row else None
+
+    def get_story_with_items(self, story_id: int) -> StoryWithItems | None:
+        story = self.get_story(story_id)
+        if story is None:
+            return None
+        item_rows = self.db.execute(
+            "SELECT * FROM items WHERE story_id = ? ORDER BY seen_at", (story_id,)
+        ).fetchall()
+        return StoryWithItems(**story.model_dump(), items=[_row_to_item(r) for r in item_rows])
+
+    def get_recent_stories_for_clustering(
+        self, watchlist_ids: list[int], since_iso: str
+    ) -> list[StoryResponse]:
+        """Stories updated since `since_iso` that share at least one watchlist entry."""
+        rows = self.db.execute(
+            "SELECT * FROM stories WHERE updated_at >= ? ORDER BY updated_at DESC",
+            (since_iso,),
+        ).fetchall()
+        result = []
+        for row in rows:
+            story_wl: list[int] = json.loads(row["matched_watchlist_ids"])
+            if any(wid in story_wl for wid in watchlist_ids):
+                result.append(_row_to_story(row))
+        return result
+
+    def list_stories(
+        self,
+        watchlist_id: int | None = None,
+        confidence: str | None = None,
+        source: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        page: int = 1,
+        limit: int = 50,
+    ) -> tuple[list[StoryResponse], int]:
+        conditions: list[str] = []
+        params: list[Any] = []
+        if since:
+            conditions.append("s.updated_at >= ?")
+            params.append(since)
+        if until:
+            conditions.append("s.updated_at < ?")
+            params.append(until)
+        if confidence:
+            conditions.append("s.confidence = ?")
+            params.append(confidence)
+        if source:
+            conditions.append(
+                "EXISTS (SELECT 1 FROM items i WHERE i.story_id = s.id AND i.source = ?)"
+            )
+            params.append(source)
+
+        where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+
+        # For watchlist_id filter, do it in Python (avoids complex JSON query)
+        all_rows = self.db.execute(
+            f"SELECT s.* FROM stories s {where} ORDER BY s.updated_at DESC",
+            params,
+        ).fetchall()
+
+        stories = [_row_to_story(r) for r in all_rows]
+
+        if watchlist_id is not None:
+            stories = [s for s in stories if watchlist_id in s.matched_watchlist_ids]
+
+        total = len(stories)
+        offset = (page - 1) * limit
+        return stories[offset : offset + limit], total
+
+    # Settings
+
+    def get_settings(self) -> AppSettings:
+        row = self.db.execute("SELECT value FROM settings WHERE key = 'app_settings'").fetchone()
+        if row is None:
+            return AppSettings(**DEFAULT_SETTINGS)
+        data = json.loads(row["value"])
+        # Merge defaults for any missing keys
+        merged = {**DEFAULT_SETTINGS, **data}
+        return AppSettings(**merged)
+
+    def save_settings(self, settings: AppSettings) -> None:
+        value = json.dumps(settings.model_dump())
+        self.db.execute(
+            "INSERT INTO settings (key, value) VALUES ('app_settings', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (value,),
+        )
+        self.db.commit()
+
+    # Seed & maintenance
+
+    def seed_watchlist_if_empty(self) -> None:
+        count = self.db.execute("SELECT COUNT(*) FROM watchlist").fetchone()[0]
+        if count > 0:
+            return
+        for entry in SEED_WATCHLIST:
+            self.create_watchlist_entry(
+                name=entry["name"],
+                keywords=entry["keywords"],
+                must_include=entry["must_include"],
+                exclude=entry["exclude"],
+                enabled=True,
+            )
+
+    def update_classifier_cache(self, story_id: int, result: dict[str, Any]) -> None:
+        self.db.execute(
+            "UPDATE stories SET classifier_cache = ? WHERE id = ?",
+            (json.dumps(result), story_id),
+        )
+        self.db.commit()
+
+    def prune_old_items(self, days: int) -> int:
+        cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+        cur = self.db.execute("DELETE FROM items WHERE seen_at < ?", (cutoff,))
+        # Remove stories with no items
+        self.db.execute(
+            "DELETE FROM stories WHERE id NOT IN (SELECT DISTINCT story_id FROM items WHERE story_id IS NOT NULL)"
+        )
+        self.db.commit()
+        return cur.rowcount

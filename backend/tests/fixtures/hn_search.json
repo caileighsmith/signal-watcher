@@ -1,0 +1,59 @@
+{
+  "hits": [
+    {
+      "objectID": "40000001",
+      "title": "Federal Reserve raises interest rates 25 basis points amid inflation concerns",
+      "url": "https://reuters.com/article/fed-rate-2026-001",
+      "author": "reuters_bot",
+      "created_at": "2026-12-19T10:00:00.000Z",
+      "points": 342,
+      "num_comments": 87
+    },
+    {
+      "objectID": "40000002",
+      "title": "Ask HN: What do FOMC rate decisions mean for tech startups?",
+      "url": null,
+      "author": "startupfounder",
+      "created_at": "2026-12-19T09:30:00.000Z",
+      "points": 156,
+      "num_comments": 43
+    },
+    {
+      "objectID": "40000003",
+      "title": "EU AI Act passes with broad support — what it means for AI governance",
+      "url": "https://techcrunch.com/2026/12/19/eu-ai-act-passes",
+      "author": "tech_reporter",
+      "created_at": "2026-12-19T09:00:00.000Z",
+      "points": 892,
+      "num_comments": 234
+    },
+    {
+      "objectID": "40000004",
+      "title": "New JavaScript bundler claims 10x faster builds",
+      "url": "https://github.com/example/jsbundler",
+      "author": "jsdeveloper",
+      "created_at": "2026-12-19T08:00:00.000Z",
+      "points": 45,
+      "num_comments": 12
+    },
+    {
+      "objectID": "40000005",
+      "url": "https://example.com/no-title-entry",
+      "author": "someone",
+      "created_at": "2026-12-19T07:00:00.000Z",
+      "points": 10,
+      "num_comments": 2
+    },
+    {
+      "title": "Entry with no objectID",
+      "url": "https://example.com/no-id-entry",
+      "author": "someone",
+      "created_at": "2026-12-19T06:00:00.000Z",
+      "points": 5,
+      "num_comments": 1
+    }
+  ],
+  "nbHits": 6,
+  "page": 0,
+  "hitsPerPage": 20
+}

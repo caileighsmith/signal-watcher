@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>The Guardian - World News</title>
+    <link>https://www.theguardian.com/world</link>
+    <description>The Guardian - World News</description>
+
+    <!-- Title is intentionally similar to BBC's Fed rate story so clustering tests pass -->
+    <item>
+      <title>Federal Reserve raises interest rates 25 basis points amid inflation</title>
+      <link>https://www.theguardian.com/business/2026/dec/17/fed-rate-hike</link>
+      <description>The US Federal Reserve increased interest rates for the third consecutive meeting as policymakers battle inflation. The FOMC raised the federal funds rate by 25 basis points.</description>
+      <pubDate>Thu, 17 Dec 2026 11:00:00 GMT</pubDate>
+      <guid>https://www.theguardian.com/business/2026/dec/17/fed-rate-hike</guid>
+    </item>
+
+    <!-- Title is intentionally similar to BBC's AI regulation story -->
+    <item>
+      <title>EU adopts landmark AI regulation framework under new AI Act vote</title>
+      <link>https://www.theguardian.com/technology/2026/dec/17/eu-ai-act</link>
+      <description>Experts and industry groups react to the EU AI Act, with debate over AI regulation and AI safety requirements and AI governance standards.</description>
+      <pubDate>Thu, 17 Dec 2026 09:30:00 GMT</pubDate>
+      <guid>https://www.theguardian.com/technology/2026/dec/17/eu-ai-act</guid>
+    </item>
+
+    <item>
+      <title>No link to watchlist: sports roundup</title>
+      <link>https://www.theguardian.com/sport/2026/dec/17/roundup</link>
+      <description>Results from last night&apos;s football matches.</description>
+      <pubDate>Thu, 17 Dec 2026 06:00:00 GMT</pubDate>
+      <guid>https://www.theguardian.com/sport/2026/dec/17/roundup</guid>
+    </item>
+
+    <item>
+      <title>Missing required fields item</title>
+      <guid>no-link-here</guid>
+    </item>
+
+  </channel>
+</rss>

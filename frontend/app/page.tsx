@@ -1,0 +1,291 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+
+import type { StoryResponse, WatchlistEntry } from "@/lib/types";
+import { api } from "@/lib/api";
+import { StoryCard } from "@/components/StoryCard";
+import {
+  type NotifyLevel,
+  browserPermission,
+  fire,
+  getSavedLevel,
+  meetsThreshold,
+  requestPermission,
+  saveLevel,
+} from "@/lib/notifications";
+
+const PAGE_SIZE = 50;
+
+const CONFIDENCE_OPTIONS = [
+  { value: "", label: "All confidence" },
+  { value: "unconfirmed", label: "Unconfirmed" },
+  { value: "multiple", label: "Multiple sources" },
+  { value: "widely_reported", label: "Widely reported" },
+];
+
+export default function LiveFeedPage() {
+  const [stories, setStories] = useState<StoryResponse[]>([]);
+  const [watchlistEntries, setWatchlistEntries] = useState<WatchlistEntry[]>([]);
+  const [watchlistNames, setWatchlistNames] = useState<Record<number, string>>({});
+  const [connected, setConnected] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const [filterConfidence, setFilterConfidence] = useState("");
+  const [filterWatchlistId, setFilterWatchlistId] = useState("");
+
+  // Notifications
+  const [notifyLevel, setNotifyLevelState] = useState<NotifyLevel>("off");
+  const [notifyPermission, setNotifyPermission] = useState<
+    NotificationPermission | "unsupported"
+  >("unsupported");
+  const notifyLevelRef = useRef<NotifyLevel>("off");
+  const notifiedRef = useRef<Set<number>>(new Set());
+  const initialLoadedRef = useRef(false);
+
+  const cursorRef = useRef<string | null>(null);
+  const filterRef = useRef({ confidence: "", watchlistId: "" });
+
+  // Seed notification state from localStorage / browser on mount
+  useEffect(() => {
+    const perm = browserPermission();
+    setNotifyPermission(perm);
+    if (perm === "granted") {
+      const saved = getSavedLevel();
+      setNotifyLevelState(saved);
+      notifyLevelRef.current = saved;
+    }
+  }, []);
+
+  async function handleNotifyLevel(level: NotifyLevel) {
+    if (level !== "off") {
+      const perm = await requestPermission();
+      setNotifyPermission(perm);
+      if (perm !== "granted") return;
+    }
+    saveLevel(level);
+    setNotifyLevelState(level);
+    notifyLevelRef.current = level;
+  }
+
+  // Reload stories when filters change
+  useEffect(() => {
+    let cancelled = false;
+    filterRef.current = { confidence: filterConfidence, watchlistId: filterWatchlistId };
+
+    const params: Record<string, string> = { limit: String(PAGE_SIZE) };
+    if (filterConfidence) params.confidence = filterConfidence;
+    if (filterWatchlistId) params.watchlist_id = filterWatchlistId;
+
+    setError(null);
+    api.stories
+      .list(params)
+      .then(({ stories: fetched }) => {
+        if (cancelled) return;
+        initialLoadedRef.current = true;
+        setStories(fetched);
+        setHasMore(fetched.length === PAGE_SIZE);
+        cursorRef.current =
+          fetched.length > 0 ? fetched[fetched.length - 1].updated_at : null;
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setError(String(e));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [filterConfidence, filterWatchlistId]);
+
+  // Load watchlist entries for the filter dropdown
+  useEffect(() => {
+    api.watchlist.list().then((entries) => {
+      setWatchlistEntries(entries as WatchlistEntry[]);
+      setWatchlistNames(
+        Object.fromEntries((entries as WatchlistEntry[]).map((e) => [e.id, e.name]))
+      );
+    });
+  }, []);
+
+  // SSE stream — lives for the full page lifetime
+  useEffect(() => {
+    const es = new EventSource(api.streamUrl());
+
+    es.onopen = () => setConnected(true);
+    es.onerror = () => setConnected(false);
+
+    const handleStory = (story: StoryResponse) => {
+      // Notification — fire once per story when it first meets the threshold.
+      // initialLoadedRef prevents spamming on page load.
+      if (
+        initialLoadedRef.current &&
+        !notifiedRef.current.has(story.id) &&
+        meetsThreshold(story.confidence, notifyLevelRef.current)
+      ) {
+        fire(story.id, story.headline, story.confidence);
+        notifiedRef.current.add(story.id);
+      }
+
+      const { confidence, watchlistId } = filterRef.current;
+      if (confidence && story.confidence !== confidence) return;
+      if (watchlistId && !story.matched_watchlist_ids.includes(Number(watchlistId))) return;
+
+      setStories((prev) =>
+        prev.some((s) => s.id === story.id)
+          ? prev.map((s) => (s.id === story.id ? story : s))
+          : [story, ...prev]
+      );
+    };
+
+    es.addEventListener("story_created", (e: MessageEvent) =>
+      handleStory(JSON.parse(e.data as string))
+    );
+    es.addEventListener("story_updated", (e: MessageEvent) =>
+      handleStory(JSON.parse(e.data as string))
+    );
+
+    return () => es.close();
+  }, []);
+
+  async function handleLoadMore() {
+    if (!cursorRef.current || loadingMore) return;
+    setLoadingMore(true);
+
+    const params: Record<string, string> = {
+      limit: String(PAGE_SIZE),
+      until: cursorRef.current,
+    };
+    if (filterConfidence) params.confidence = filterConfidence;
+    if (filterWatchlistId) params.watchlist_id = filterWatchlistId;
+
+    try {
+      const { stories: older } = await api.stories.list(params);
+      const existingIds = new Set(stories.map((s) => s.id));
+      const fresh = older.filter((s) => !existingIds.has(s.id));
+      setStories((prev) => [...prev, ...fresh]);
+      setHasMore(older.length === PAGE_SIZE);
+      if (older.length > 0) cursorRef.current = older[older.length - 1].updated_at;
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  return (
+    <div>
+      {/* Header */}
+      <div className="mb-4 flex items-center gap-3">
+        <h1 className="text-lg font-semibold">Live Feed</h1>
+        <span
+          className={`h-2 w-2 rounded-full ${connected ? "bg-green-500" : "bg-zinc-600"}`}
+          title={connected ? "Connected" : "Disconnected"}
+        />
+        <span className="text-xs text-zinc-500">
+          {stories.length} stor{stories.length !== 1 ? "ies" : "y"}
+        </span>
+
+        {/* Notification control */}
+        <div className="ml-auto">
+          {notifyPermission === "unsupported" ? null : notifyPermission === "denied" ? (
+            <span className="text-xs text-zinc-600">
+              Alerts blocked — allow in browser settings
+            </span>
+          ) : (
+            <select
+              value={notifyLevel}
+              onChange={(e) => void handleNotifyLevel(e.target.value as NotifyLevel)}
+              className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-500 outline-none focus:ring-1 focus:ring-zinc-600"
+              title="Desktop alert threshold"
+            >
+              <option value="off">Alerts: off</option>
+              <option value="multiple">Alert: 2+ sources</option>
+              <option value="widely_reported">Alert: 3+ sources</option>
+            </select>
+          )}
+        </div>
+      </div>
+
+      {/* Filter bar */}
+      <div className="mb-4 flex flex-wrap gap-2">
+        <select
+          value={filterConfidence}
+          onChange={(e) => setFilterConfidence(e.target.value)}
+          className="rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
+        >
+          {CONFIDENCE_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={filterWatchlistId}
+          onChange={(e) => setFilterWatchlistId(e.target.value)}
+          className="rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
+        >
+          <option value="">All topics</option>
+          {watchlistEntries.map((e) => (
+            <option key={e.id} value={String(e.id)}>
+              {e.name}
+            </option>
+          ))}
+        </select>
+
+        {(filterConfidence || filterWatchlistId) && (
+          <button
+            onClick={() => {
+              setFilterConfidence("");
+              setFilterWatchlistId("");
+            }}
+            className="rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-300"
+          >
+            Clear filters
+          </button>
+        )}
+      </div>
+
+      {error && (
+        <div className="mb-4 rounded bg-red-900/40 p-3 text-sm text-red-300">
+          Could not load data: {error}. Is the backend running at http://127.0.0.1:8000?
+        </div>
+      )}
+
+      {stories.length === 0 && !error && (
+        <p className="text-sm text-zinc-500">
+          No stories yet. Start the backend and wait for items to arrive, or run{" "}
+          <code className="rounded bg-zinc-800 px-1 py-0.5 text-xs">make demo</code>{" "}
+          to inject fixture items.
+        </p>
+      )}
+
+      <div className="space-y-3">
+        {stories.map((story) => (
+          <StoryCard key={story.id} story={story} watchlistNames={watchlistNames} />
+        ))}
+      </div>
+
+      {hasMore && (
+        <div className="mt-6 flex justify-center">
+          <button
+            onClick={handleLoadMore}
+            disabled={loadingMore}
+            className="rounded bg-zinc-800 px-5 py-2 text-sm text-zinc-300 hover:bg-zinc-700 disabled:opacity-50"
+          >
+            {loadingMore ? "Loading…" : "Load more"}
+          </button>
+        </div>
+      )}
+
+      {!hasMore && stories.length > 0 && (
+        <p className="mt-6 text-center text-xs text-zinc-600">
+          {filterConfidence || filterWatchlistId ? "End of filtered results" : "All caught up"}
+        </p>
+      )}
+    </div>
+  );
+}

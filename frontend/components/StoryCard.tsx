@@ -1,0 +1,156 @@
+"use client";
+import { useState } from "react";
+
+import type { ClassifierResult, StoryResponse, StoryWithItems } from "@/lib/types";
+import { api } from "@/lib/api";
+import { ConfidenceBadge } from "./ConfidenceBadge";
+
+function timeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+function fmtLatency(secs: number | null): string {
+  if (secs === null) return "unknown";
+  if (secs < 60) return `${Math.round(secs)}s`;
+  if (secs < 3600) return `${Math.round(secs / 60)}m`;
+  return `${Math.round(secs / 3600)}h`;
+}
+
+const INTENT_STYLES: Record<string, string> = {
+  breaking: "bg-red-900/60 text-red-300",
+  analysis: "bg-blue-900/60 text-blue-300",
+  rumor: "bg-yellow-900/60 text-yellow-300",
+  noise: "bg-zinc-800 text-zinc-500",
+};
+
+const CREDIBILITY_DOT: Record<string, string> = {
+  high: "bg-green-500",
+  medium: "bg-yellow-500",
+  low: "bg-red-500",
+};
+
+function AIBadges({ result }: { result: ClassifierResult }) {
+  if (!result.intent) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+      <span className={`rounded px-2 py-0.5 font-medium ${INTENT_STYLES[result.intent] ?? "bg-zinc-800 text-zinc-400"}`}>
+        {result.intent}
+      </span>
+      {result.credibility && (
+        <span className="flex items-center gap-1 text-zinc-500">
+          <span className={`inline-block h-1.5 w-1.5 rounded-full ${CREDIBILITY_DOT[result.credibility] ?? "bg-zinc-600"}`} />
+          {result.credibility} credibility
+        </span>
+      )}
+      {result.reason && (
+        <span className="text-zinc-500 italic">{result.reason}</span>
+      )}
+    </div>
+  );
+}
+
+export function StoryCard({
+  story,
+  watchlistNames,
+}: {
+  story: StoryResponse;
+  watchlistNames: Record<number, string>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [detail, setDetail] = useState<StoryWithItems | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function toggle() {
+    if (!expanded && !detail) {
+      setLoading(true);
+      try {
+        const d = await api.stories.get(story.id);
+        setDetail(d);
+      } finally {
+        setLoading(false);
+      }
+    }
+    setExpanded((v) => !v);
+  }
+
+  const entryNames = story.matched_watchlist_ids
+    .map((id) => watchlistNames[id])
+    .filter(Boolean)
+    .join(", ");
+
+  // Latency from the best item (smallest positive)
+  const latencyDisplay = fmtLatency(
+    detail?.items
+      .map((i) => i.latency_seconds)
+      .filter((x): x is number => x !== null)
+      .sort()[0] ?? null
+  );
+
+  const isIrrelevant = story.classifier_result?.relevant === false;
+
+  return (
+    <div className={`rounded-lg border bg-zinc-900 p-4 ${isIrrelevant ? "border-zinc-800/50 opacity-60" : "border-zinc-800"}`}>
+      <div className="flex flex-wrap items-start gap-2">
+        <ConfidenceBadge confidence={story.confidence} />
+        {entryNames && (
+          <span className="rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-400">
+            {entryNames}
+          </span>
+        )}
+        <span className="ml-auto text-xs text-zinc-500">{timeAgo(story.updated_at)}</span>
+      </div>
+
+      <button
+        onClick={toggle}
+        className="mt-2 text-left text-sm font-medium text-zinc-100 hover:text-white leading-snug w-full"
+      >
+        {story.headline}
+      </button>
+
+      <div className="mt-2 flex flex-wrap gap-3 text-xs text-zinc-500">
+        <span>{story.source_count} source{story.source_count !== 1 ? "s" : ""}</span>
+        {latencyDisplay !== "unknown" && (
+          <span>latency: {latencyDisplay}</span>
+        )}
+      </div>
+
+      {story.classifier_result && <AIBadges result={story.classifier_result} />}
+
+      {expanded && detail && (
+        <div className="mt-3 space-y-2 border-t border-zinc-800 pt-3">
+          {detail.items.map((item) => (
+            <div key={item.id} className="text-xs">
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-zinc-300 hover:text-white"
+              >
+                {item.title}
+              </a>
+              <div className="mt-0.5 flex flex-wrap gap-2 text-zinc-500">
+                <span>{item.source_name}</span>
+                {item.published_at && (
+                  <span>{timeAgo(item.published_at)}</span>
+                )}
+                {item.latency_seconds !== null && (
+                  <span>latency: {fmtLatency(item.latency_seconds)}</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {expanded && loading && (
+        <p className="mt-3 text-xs text-zinc-500">Loading…</p>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Latest filings received and processed at the SEC</title>
+  <updated>2026-12-19T10:00:00Z</updated>
+  <id>https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&amp;type=8-K&amp;output=atom</id>
+
+  <!-- Matches "federal reserve" watchlist keyword -->
+  <entry>
+    <title>Federal Reserve Bank of New York (0001234567) — 8-K — Entry into a Material Definitive Agreement</title>
+    <link rel="alternate" href="https://www.sec.gov/Archives/edgar/data/1234567/000123456726000001/0001234567-26-000001-index.htm"/>
+    <id>urn:tag:sec.gov,2008:accession-number-0001234567-26-000001</id>
+    <updated>2026-12-19T10:00:00Z</updated>
+    <summary type="html">&lt;b&gt;Filed:&lt;/b&gt; 2026-12-19 &lt;b&gt;AccNo:&lt;/b&gt; 0001234567-26-000001 &lt;b&gt;Size:&lt;/b&gt; 42KB</summary>
+  </entry>
+
+  <!-- Matches "AI regulation" watchlist keyword -->
+  <entry>
+    <title>OpenAI Corp (0009876543) — 8-K — AI Policy Disclosure</title>
+    <link rel="alternate" href="https://www.sec.gov/Archives/edgar/data/9876543/000987654326000001/0009876543-26-000001-index.htm"/>
+    <id>urn:tag:sec.gov,2008:accession-number-0009876543-26-000001</id>
+    <updated>2026-12-19T09:30:00Z</updated>
+    <summary type="html">&lt;p&gt;AI regulation compliance report under new AI governance framework.&lt;/p&gt;</summary>
+  </entry>
+
+  <!-- Unrelated — should not match any watchlist keyword -->
+  <entry>
+    <title>Acme Widgets Corp (0001111111) — 8-K — Departure of Directors</title>
+    <link rel="alternate" href="https://www.sec.gov/Archives/edgar/data/1111111/000111111126000001/0001111111-26-000001-index.htm"/>
+    <id>urn:tag:sec.gov,2008:accession-number-0001111111-26-000001</id>
+    <updated>2026-12-19T09:00:00Z</updated>
+    <summary type="html">&lt;b&gt;Filed:&lt;/b&gt; 2026-12-19</summary>
+  </entry>
+
+  <!-- No link — should be skipped by _entry_to_raw -->
+  <entry>
+    <title>Missing Link Corp (0002222222) — 8-K — Results of Operations</title>
+    <id>not-a-url</id>
+    <updated>2026-12-19T08:00:00Z</updated>
+  </entry>
+
+  <!-- No title and no date — should be skipped by _entry_to_raw; _parse_date returns None -->
+  <entry>
+    <link rel="alternate" href="https://www.sec.gov/Archives/edgar/data/3333333/000333333326000001/index.htm"/>
+    <id>urn:tag:sec.gov,2008:accession-number-0003333333-26-000001</id>
+  </entry>
+
+  <!-- Has published date instead of updated — tests fallback in _parse_date -->
+  <entry>
+    <title>Published-Only Corp (0004444444) — 8-K — Material Definitive Agreement</title>
+    <link rel="alternate" href="https://www.sec.gov/Archives/edgar/data/4444444/000444444426000001/index.htm"/>
+    <id>urn:tag:sec.gov,2008:accession-number-0004444444-26-000001</id>
+    <published>2026-12-18T15:00:00Z</published>
+    <summary type="html">&lt;b&gt;Filed:&lt;/b&gt; 2026-12-18</summary>
+  </entry>
+
+</feed>

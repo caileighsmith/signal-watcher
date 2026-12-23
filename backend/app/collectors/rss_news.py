@@ -1,0 +1,116 @@
+import asyncio
+import logging
+from email.utils import parsedate_to_datetime
+from typing import Any
+
+import feedparser
+import httpx
+
+from ..collectors.base import SourceHealth
+from ..models import RawItem
+from ..pipeline import Pipeline
+
+log = logging.getLogger(__name__)
+
+SOURCE_ID = "rss_news"
+SOURCE_DISPLAY = "News RSS"
+DEFAULT_TIMEOUT = 15.0
+DEFAULT_POLL_INTERVAL = 300
+
+
+class RSSNewsCollector:
+    def __init__(self, pipeline: Pipeline, health: SourceHealth) -> None:
+        self._pipeline = pipeline
+        self._health = health
+        self._etags: dict[str, str] = {}
+        self._last_modified: dict[str, str] = {}
+        self._client: httpx.AsyncClient | None = None
+
+    async def run(self, feeds: list[dict[str, str]], poll_interval: int = DEFAULT_POLL_INTERVAL) -> None:
+        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT, follow_redirects=True) as client:
+            self._client = client
+            while True:
+                new_items = 0
+                for feed_cfg in feeds:
+                    name = feed_cfg.get("name", "RSS")
+                    url = feed_cfg.get("url", "")
+                    if not url:
+                        continue
+                    try:
+                        count = await self._fetch_feed(name, url)
+                        new_items += count
+                    except Exception as exc:
+                        self._health.record_error(f"{name}: {exc}")
+                self._health.record_success(new_items)
+                await asyncio.sleep(self._health.poll_interval or poll_interval)
+
+    async def _fetch_feed(self, name: str, url: str) -> int:
+        assert self._client is not None
+        headers: dict[str, str] = {}
+        if url in self._etags:
+            headers["If-None-Match"] = self._etags[url]
+        if url in self._last_modified:
+            headers["If-Modified-Since"] = self._last_modified[url]
+
+        response = await self._client.get(url, headers=headers)
+
+        if response.status_code == 304:
+            return 0
+
+        response.raise_for_status()
+
+        if etag := response.headers.get("etag"):
+            self._etags[url] = etag
+        if lm := response.headers.get("last-modified"):
+            self._last_modified[url] = lm
+
+        feed = feedparser.parse(response.text)
+        count = 0
+        for entry in feed.entries:
+            raw = _entry_to_raw(name, entry)
+            if raw:
+                await self._pipeline.ingest(raw)
+                count += 1
+        return count
+
+
+def _parse_pub_date(entry: Any) -> str | None:
+    # feedparser normalises pubDate into entry.published_parsed (time.struct_time UTC)
+    if hasattr(entry, "published") and entry.published:
+        try:
+            dt = parsedate_to_datetime(entry.published)
+            return dt.isoformat()
+        except Exception:
+            pass
+    if hasattr(entry, "published_parsed") and entry.published_parsed:
+        try:
+            import calendar
+            ts = calendar.timegm(entry.published_parsed)
+            from datetime import UTC, datetime
+            return datetime.fromtimestamp(ts, tz=UTC).isoformat()
+        except Exception:
+            pass
+    return None
+
+
+def _entry_to_raw(source_name: str, entry: Any) -> RawItem | None:
+    link = getattr(entry, "link", None) or getattr(entry, "id", None)
+    title = getattr(entry, "title", None)
+    if not link or not title or not (link.startswith("http://") or link.startswith("https://")):
+        return None
+
+    # Strip HTML from summary — treat content as plain text, never render as HTML
+    summary = getattr(entry, "summary", None) or ""
+    # feedparser decodes HTML entities; strip any remaining tags via simple regex
+    import re
+    text = re.sub(r"<[^>]+>", " ", summary).strip() or None
+
+    return RawItem(
+        source=SOURCE_ID,
+        source_name=source_name,
+        title=title.strip(),
+        text=text,
+        url=link.strip(),
+        author=getattr(entry, "author", None),
+        published_at=_parse_pub_date(entry),
+    )

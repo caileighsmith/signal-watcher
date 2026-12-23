@@ -1,0 +1,180 @@
+"""
+AI classification layer.
+
+Architecture: each LLM provider implements the LLMProvider protocol (one async
+method: complete(prompt) -> str). The AIClassifier wraps any provider and applies
+the Signal Watcher classification prompt. Adding a new provider = one new class.
+
+Opt-in: Pipeline only classifies when settings.mode == "ai" and a provider is configured.
+Results are stored in stories.classifier_cache (JSON) and broadcast via SSE.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Protocol, runtime_checkable
+
+import httpx
+
+from .models import StoryResponse, WatchlistEntry
+
+log = logging.getLogger(__name__)
+
+
+# ── Output schema ──────────────────────────────────────────────────────────────
+
+class ClassifyResultDict:
+    def __init__(self, relevant: bool, intent: str, credibility: str, reason: str) -> None:
+        self.relevant = relevant
+        self.intent = intent
+        self.credibility = credibility
+        self.reason = reason
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "relevant": self.relevant,
+            "intent": self.intent,
+            "credibility": self.credibility,
+            "reason": self.reason,
+        }
+
+
+# ── Provider protocol ──────────────────────────────────────────────────────────
+
+@runtime_checkable
+class LLMProvider(Protocol):
+    async def complete(self, prompt: str) -> str: ...
+
+
+# ── Gemini (implemented) ───────────────────────────────────────────────────────
+
+class GeminiProvider:
+    _BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+
+    def __init__(self, api_key: str, model: str = "gemini-2.0-flash") -> None:
+        self._api_key = api_key
+        self._model = model
+
+    async def complete(self, prompt: str) -> str:
+        url = f"{self._BASE}/{self._model}:generateContent"
+        payload = {"contents": [{"parts": [{"text": prompt}]}]}
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(url, json=payload, params={"key": self._api_key})
+            response.raise_for_status()
+            data = response.json()
+            return data["candidates"][0]["content"]["parts"][0]["text"]
+
+
+# ── Anthropic (stub) ───────────────────────────────────────────────────────────
+
+class AnthropicProvider:
+    """Install the `anthropic` package and implement complete() to activate."""
+
+    def __init__(self, api_key: str, model: str = "claude-haiku-4-5-20251001") -> None:
+        self._api_key = api_key
+        self._model = model
+
+    async def complete(self, prompt: str) -> str:
+        raise NotImplementedError(
+            "AnthropicProvider: add `anthropic` to pyproject.toml and implement."
+        )
+
+
+# ── OpenAI (stub) ──────────────────────────────────────────────────────────────
+
+class OpenAIProvider:
+    """Install the `openai` package and implement complete() to activate."""
+
+    def __init__(self, api_key: str, model: str = "gpt-4o-mini") -> None:
+        self._api_key = api_key
+        self._model = model
+
+    async def complete(self, prompt: str) -> str:
+        raise NotImplementedError(
+            "OpenAIProvider: add `openai` to pyproject.toml and implement."
+        )
+
+
+# ── Classifiers ────────────────────────────────────────────────────────────────
+
+CLASSIFY_PROMPT = """\
+You are a news relevance classifier for a prediction market research tool.
+
+Watchlist topic: {topic}
+Keywords: {keywords}
+
+Story headline: {headline}
+Story sources: {source_count} source(s)
+
+Classify this story and respond with ONLY valid JSON in this exact shape:
+{{
+  "relevant": true or false,
+  "intent": "breaking" | "analysis" | "rumor" | "noise",
+  "credibility": "high" | "medium" | "low",
+  "reason": "one sentence explanation"
+}}
+
+Rules:
+- relevant=true only if the story directly affects the watchlist topic
+- intent=noise if only tangentially related
+- credibility=high requires multiple independent non-social sources
+- Never include anything outside the JSON object
+"""
+
+
+class NoopClassifier:
+    """Standard-mode pass-through. Every matched story is considered relevant."""
+
+    async def classify(self, story: StoryResponse, entry: WatchlistEntry) -> ClassifyResultDict:
+        return ClassifyResultDict(relevant=True, intent="", credibility="", reason="")
+
+
+class AIClassifier:
+    def __init__(self, provider: LLMProvider) -> None:
+        self._provider = provider
+
+    async def classify(self, story: StoryResponse, entry: WatchlistEntry) -> ClassifyResultDict:
+        prompt = CLASSIFY_PROMPT.format(
+            topic=entry.name,
+            keywords=", ".join(entry.keywords[:5]),
+            headline=story.headline,
+            source_count=story.source_count,
+        )
+        try:
+            raw = await self._provider.complete(prompt)
+            # Strip markdown code fences if the model wrapped the JSON
+            raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+            data = json.loads(raw)
+            return ClassifyResultDict(
+                relevant=bool(data.get("relevant", True)),
+                intent=str(data.get("intent", "")),
+                credibility=str(data.get("credibility", "")),
+                reason=str(data.get("reason", "")),
+            )
+        except Exception as exc:
+            log.warning("classify error: %s", exc)
+            return ClassifyResultDict(relevant=True, intent="", credibility="", reason="")
+
+
+# ── Factory ────────────────────────────────────────────────────────────────────
+
+def get_provider(
+    ai_provider: str,
+    ai_model: str,
+    anthropic_api_key: str,
+    openai_api_key: str,
+    gemini_api_key: str,
+) -> LLMProvider | None:
+    if ai_provider == "gemini" and gemini_api_key:
+        return GeminiProvider(api_key=gemini_api_key, model=ai_model)
+    if ai_provider == "anthropic" and anthropic_api_key:
+        return AnthropicProvider(api_key=anthropic_api_key, model=ai_model)
+    if ai_provider == "openai" and openai_api_key:
+        return OpenAIProvider(api_key=openai_api_key, model=ai_model)
+    return None
+
+
+def get_classifier(mode: str, provider: LLMProvider | None) -> NoopClassifier | AIClassifier:
+    if mode == "ai" and provider is not None:
+        return AIClassifier(provider)
+    return NoopClassifier()

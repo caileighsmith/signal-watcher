@@ -1,0 +1,84 @@
+export interface WatchlistEntry {
+  id: number;
+  name: string;
+  keywords: string[];
+  must_include: string[];
+  exclude: string[];
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface WatchlistCreate {
+  name: string;
+  keywords: string[];
+  must_include?: string[];
+  exclude?: string[];
+  enabled?: boolean;
+}
+
+export interface ItemResponse {
+  id: string;
+  source: string;
+  source_name: string;
+  title: string;
+  text: string | null;
+  url: string;
+  author: string | null;
+  published_at: string | null;
+  seen_at: string;
+  latency_seconds: number | null;
+  matched_watchlist_ids: number[];
+  story_id: number | null;
+}
+
+export interface ClassifierResult {
+  relevant: boolean;
+  intent: "breaking" | "analysis" | "rumor" | "noise" | "";
+  credibility: "high" | "medium" | "low" | "";
+  reason: string;
+}
+
+export interface StoryResponse {
+  id: number;
+  headline: string;
+  source_count: number;
+  confidence: "unconfirmed" | "multiple" | "widely_reported";
+  first_seen_at: string;
+  updated_at: string;
+  matched_watchlist_ids: number[];
+  classifier_result: ClassifierResult | null;
+}
+
+export interface StoryWithItems extends StoryResponse {
+  items: ItemResponse[];
+}
+
+export interface StoryListResponse {
+  stories: StoryResponse[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface SourceHealth {
+  source_id: string;
+  source_name: string;
+  enabled: boolean;
+  poll_interval: number | null;
+  last_success_at: string | null;
+  last_error: string | null;
+  last_error_at: string | null;
+  items_total: number;
+  items_last_hour: number;
+}
+
+export interface AppSettings {
+  mode: string;
+  ai_provider: string;
+  ai_model: string;
+  ai_daily_call_cap: number;
+  ai_min_sources: number;
+  prune_days: number;
+  contact_email: string;
+  sources: Record<string, unknown>;
+}

@@ -1,0 +1,70 @@
+import type {
+  AppSettings,
+  SourceHealth,
+  StoryListResponse,
+  StoryWithItems,
+  WatchlistCreate,
+  WatchlistEntry,
+} from "./types";
+
+// Relative path — Next.js rewrites /api/* → backend (see next.config.ts).
+// This avoids cross-origin fetch issues in the browser entirely.
+const BASE = "";
+
+async function get<T>(path: string): Promise<T> {
+  const res = await fetch(`${BASE}${path}`);
+  if (!res.ok) throw new Error(`GET ${path} → ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`POST ${path} → ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`PUT ${path} → ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+async function del(path: string): Promise<void> {
+  const res = await fetch(`${BASE}${path}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`DELETE ${path} → ${res.status}`);
+}
+
+export const api = {
+  stories: {
+    list: (params?: Record<string, string>) => {
+      const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+      return get<StoryListResponse>(`/api/stories${qs}`);
+    },
+    get: (id: number) => get<StoryWithItems>(`/api/stories/${id}`),
+  },
+  watchlist: {
+    list: () => get<WatchlistEntry[]>("/api/watchlist"),
+    create: (body: WatchlistCreate) => post<WatchlistEntry>("/api/watchlist", body),
+    update: (id: number, body: Partial<WatchlistCreate & { enabled: boolean }>) =>
+      put<WatchlistEntry>(`/api/watchlist/${id}`, body),
+    delete: (id: number) => del(`/api/watchlist/${id}`),
+  },
+  sources: {
+    list: () => get<SourceHealth[]>("/api/sources"),
+    update: (id: string, body: { enabled?: boolean; poll_interval?: number }) =>
+      put<Record<string, unknown>>(`/api/sources/${id}`, body),
+  },
+  settings: {
+    get: () => get<AppSettings>("/api/settings"),
+    update: (body: AppSettings) => put<AppSettings>("/api/settings", body),
+  },
+  streamUrl: () => `${BASE}/api/stream`,
+};
