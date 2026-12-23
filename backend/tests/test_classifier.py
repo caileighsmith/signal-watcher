@@ -84,6 +84,7 @@ async def test_noop_returns_empty_strings():
     assert result.intent == ""
     assert result.credibility == ""
     assert result.reason == ""
+    assert result.entities == []
 
 
 # ── Provider stubs ─────────────────────────────────────────────────────────────
@@ -141,6 +142,7 @@ async def test_ai_classifier_parses_valid_json():
         "intent": "breaking",
         "credibility": "high",
         "reason": "Direct Fed policy announcement.",
+        "entities": [{"name": "Federal Reserve", "type": "org"}, {"name": "Washington", "type": "place"}],
     })
     mock_provider = AsyncMock()
     mock_provider.complete = AsyncMock(return_value=payload)
@@ -150,17 +152,21 @@ async def test_ai_classifier_parses_valid_json():
     assert result.intent == "breaking"
     assert result.credibility == "high"
     assert "Fed" in result.reason
+    assert len(result.entities) == 2
+    assert result.entities[0] == {"name": "Federal Reserve", "type": "org"}
+    assert result.entities[1] == {"name": "Washington", "type": "place"}
 
 
 @pytest.mark.asyncio
 async def test_ai_classifier_strips_markdown_fences():
-    payload = "```json\n{\"relevant\": false, \"intent\": \"noise\", \"credibility\": \"low\", \"reason\": \"Tangential.\"}\n```"
+    payload = "```json\n{\"relevant\": false, \"intent\": \"noise\", \"credibility\": \"low\", \"reason\": \"Tangential.\", \"entities\": []}\n```"
     mock_provider = AsyncMock()
     mock_provider.complete = AsyncMock(return_value=payload)
 
     result = await AIClassifier(mock_provider).classify(_dummy_story(), _dummy_entry())
     assert result.relevant is False
     assert result.intent == "noise"
+    assert result.entities == []
 
 
 @pytest.mark.asyncio
@@ -261,7 +267,7 @@ async def test_pipeline_ai_mode_classifies_at_min_sources():
     mock_provider = AsyncMock()
     mock_provider.complete = AsyncMock(return_value=json.dumps({
         "relevant": True, "intent": "analysis", "credibility": "high",
-        "reason": "Direct Fed rate announcement.",
+        "reason": "Direct Fed rate announcement.", "entities": [],
     }))
 
     events: list[tuple[str, object]] = []
@@ -314,7 +320,7 @@ async def test_reclassification_on_source_count_growth():
         call_count += 1
         return json.dumps({
             "relevant": True, "intent": "breaking", "credibility": "high",
-            "reason": f"Classification call #{call_count}.",
+            "reason": f"Classification call #{call_count}.", "entities": [],
         })
 
     mock_provider = AsyncMock()

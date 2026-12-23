@@ -39,6 +39,11 @@ export interface ClassifierResult {
   reason: string;
 }
 
+export interface StoryEntity {
+  name: string;
+  type: "person" | "org" | "place";
+}
+
 export interface StoryResponse {
   id: number;
   headline: string;
@@ -49,6 +54,7 @@ export interface StoryResponse {
   matched_watchlist_ids: number[];
   classifier_result: ClassifierResult | null;
   trust_score: number;
+  entities: StoryEntity[];
 }
 
 export interface StoryWithItems extends StoryResponse {

@@ -79,6 +79,7 @@ class StoryResponse(BaseModel):
     classifier_result: dict[str, Any] | None = None
     classifier_source_count: int | None = None
     trust_score: float = 0.0
+    entities: list[dict] = []
 
 
 class StoryWithItems(StoryResponse):

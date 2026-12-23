@@ -24,11 +24,12 @@ log = logging.getLogger(__name__)
 # ── Output schema ──────────────────────────────────────────────────────────────
 
 class ClassifyResultDict:
-    def __init__(self, relevant: bool, intent: str, credibility: str, reason: str) -> None:
+    def __init__(self, relevant: bool, intent: str, credibility: str, reason: str, entities: list[dict] | None = None) -> None:
         self.relevant = relevant
         self.intent = intent
         self.credibility = credibility
         self.reason = reason
+        self.entities: list[dict] = entities or []
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -36,6 +37,7 @@ class ClassifyResultDict:
             "intent": self.intent,
             "credibility": self.credibility,
             "reason": self.reason,
+            "entities": self.entities,
         }
 
 
@@ -112,13 +114,15 @@ Classify this story and respond with ONLY valid JSON in this exact shape:
   "relevant": true or false,
   "intent": "breaking" | "analysis" | "rumor" | "noise",
   "credibility": "high" | "medium" | "low",
-  "reason": "one sentence explanation"
+  "reason": "one sentence explanation",
+  "entities": [{{"name": "entity name", "type": "person|org|place"}}]
 }}
 
 Rules:
 - relevant=true only if the story directly affects the watchlist topic
 - intent=noise if only tangentially related
 - credibility=high requires multiple independent non-social sources
+- entities: extract named people, organisations, and places mentioned; use type "person", "org", or "place"
 - Never include anything outside the JSON object
 """
 
@@ -127,7 +131,7 @@ class NoopClassifier:
     """Standard-mode pass-through. Every matched story is considered relevant."""
 
     async def classify(self, story: StoryResponse, entry: WatchlistEntry, body: str | None = None) -> ClassifyResultDict:
-        return ClassifyResultDict(relevant=True, intent="", credibility="", reason="")
+        return ClassifyResultDict(relevant=True, intent="", credibility="", reason="", entities=[])
 
 
 class AIClassifier:
@@ -149,15 +153,18 @@ class AIClassifier:
             # Strip markdown code fences if the model wrapped the JSON
             raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
             data = json.loads(raw)
+            raw_entities = data.get("entities", [])
+            entities = [e for e in raw_entities if isinstance(e, dict)]
             return ClassifyResultDict(
                 relevant=bool(data.get("relevant", True)),
                 intent=str(data.get("intent", "")),
                 credibility=str(data.get("credibility", "")),
                 reason=str(data.get("reason", "")),
+                entities=entities,
             )
         except Exception as exc:
             log.warning("classify error: %s", exc)
-            return ClassifyResultDict(relevant=True, intent="", credibility="", reason="")
+            return ClassifyResultDict(relevant=True, intent="", credibility="", reason="", entities=[])
 
 
 # ── Factory ────────────────────────────────────────────────────────────────────

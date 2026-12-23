@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _conn: sqlite3.Connection | None = None
 
@@ -79,6 +79,14 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS story_entities (
+            story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+            name     TEXT    NOT NULL,
+            type     TEXT    NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_story_entities_story_id ON story_entities(story_id);
     """)
     # Seed version if table is empty
     cur = conn.execute("SELECT COUNT(*) FROM schema_version")
@@ -131,6 +139,23 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 6")
         conn.commit()
         version = 6
+
+    if version < 7:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS story_entities (
+                story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+                name     TEXT    NOT NULL,
+                type     TEXT    NOT NULL
+            )
+        """)
+        existing_idx = {row[1] for row in conn.execute("PRAGMA index_list(story_entities)").fetchall()}
+        if "idx_story_entities_story_id" not in existing_idx:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_story_entities_story_id ON story_entities(story_id)"
+            )
+        conn.execute("UPDATE schema_version SET version = 7")
+        conn.commit()
+        version = 7
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

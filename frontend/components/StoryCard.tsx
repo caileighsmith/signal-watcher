@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 
-import type { ClassifierResult, StoryResponse, StoryWithItems } from "@/lib/types";
+import type { ClassifierResult, StoryEntity, StoryResponse, StoryWithItems } from "@/lib/types";
 import { api } from "@/lib/api";
 import { ConfidenceBadge } from "./ConfidenceBadge";
 
@@ -34,6 +34,25 @@ const CREDIBILITY_DOT: Record<string, string> = {
   medium: "bg-yellow-500",
   low: "bg-red-500",
 };
+
+const ENTITY_STYLES: Record<string, string> = {
+  person: "bg-blue-900/60 text-blue-300",
+  org: "bg-green-900/60 text-green-300",
+  place: "bg-amber-900/60 text-amber-300",
+};
+
+function EntityChips({ entities }: { entities: StoryEntity[] }) {
+  if (entities.length === 0) return null;
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
+      {entities.map((e, i) => (
+        <span key={i} className={`rounded px-2 py-0.5 font-medium ${ENTITY_STYLES[e.type] ?? "bg-zinc-800 text-zinc-400"}`}>
+          {e.name}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 function AIBadges({ result }: { result: ClassifierResult }) {
   if (!result.intent) return null;
@@ -124,6 +143,7 @@ export function StoryCard({
       </div>
 
       {story.classifier_result && <AIBadges result={story.classifier_result} />}
+      <EntityChips entities={story.entities} />
 
       {expanded && detail && (
         <div className="mt-3 space-y-2 border-t border-zinc-800 pt-3">

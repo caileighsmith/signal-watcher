@@ -89,8 +89,16 @@ def _row_to_watchlist(row: sqlite3.Row) -> WatchlistEntry:
     )
 
 
-def _row_to_story(row: sqlite3.Row) -> StoryResponse:
+def _fetch_entities(story_id: int, conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute(
+        "SELECT name, type FROM story_entities WHERE story_id = ?", (story_id,)
+    ).fetchall()
+    return [{"name": r["name"], "type": r["type"]} for r in rows]
+
+
+def _row_to_story(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> StoryResponse:
     cache = row["classifier_cache"]
+    entities = _fetch_entities(row["id"], conn) if conn is not None else []
     return StoryResponse(
         id=row["id"],
         headline=row["headline"],
@@ -102,6 +110,7 @@ def _row_to_story(row: sqlite3.Row) -> StoryResponse:
         classifier_result=json.loads(cache) if cache else None,
         classifier_source_count=row["classifier_source_count"],
         trust_score=row["trust_score"],
+        entities=entities,
     )
 
 
@@ -298,7 +307,7 @@ class Repository:
 
     def get_story(self, story_id: int) -> StoryResponse | None:
         row = self.db.execute("SELECT * FROM stories WHERE id = ?", (story_id,)).fetchone()
-        return _row_to_story(row) if row else None
+        return _row_to_story(row, self.db) if row else None
 
     def get_story_with_items(self, story_id: int) -> StoryWithItems | None:
         story = self.get_story(story_id)
@@ -321,7 +330,7 @@ class Repository:
         for row in rows:
             story_wl: list[int] = json.loads(row["matched_watchlist_ids"])
             if any(wid in story_wl for wid in watchlist_ids):
-                result.append(_row_to_story(row))
+                result.append(_row_to_story(row, self.db))
         return result
 
     def list_stories(
@@ -359,7 +368,7 @@ class Repository:
             params,
         ).fetchall()
 
-        stories = [_row_to_story(r) for r in all_rows]
+        stories = [_row_to_story(r, self.db) for r in all_rows]
 
         if watchlist_id is not None:
             stories = [s for s in stories if watchlist_id in s.matched_watchlist_ids]
@@ -403,11 +412,23 @@ class Repository:
                 enabled=True,
             )
 
+    def get_story_entities(self, story_id: int) -> list[dict]:
+        return _fetch_entities(story_id, self.db)
+
     def update_classifier_cache(self, story_id: int, result: dict[str, Any], source_count: int | None = None) -> None:
         self.db.execute(
             "UPDATE stories SET classifier_cache = ?, classifier_source_count = ? WHERE id = ?",
             (json.dumps(result), source_count, story_id),
         )
+        self.db.execute("DELETE FROM story_entities WHERE story_id = ?", (story_id,))
+        for entity in result.get("entities", []):
+            name = entity.get("name", "")
+            etype = entity.get("type", "")
+            if name and etype:
+                self.db.execute(
+                    "INSERT INTO story_entities (story_id, name, type) VALUES (?, ?, ?)",
+                    (story_id, name, etype),
+                )
         self.db.commit()
 
     def clear_classifier_cache(self, story_id: int) -> None:
