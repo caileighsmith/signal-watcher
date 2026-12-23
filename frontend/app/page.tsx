@@ -32,8 +32,12 @@ export default function LiveFeedPage() {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
 
-  const [filterConfidence, setFilterConfidence] = useState("");
-  const [filterWatchlistId, setFilterWatchlistId] = useState("");
+  const [filterConfidence, setFilterConfidence] = useState(() =>
+    typeof window !== "undefined" ? (localStorage.getItem("sw_filter_confidence") ?? "") : ""
+  );
+  const [filterWatchlistId, setFilterWatchlistId] = useState(() =>
+    typeof window !== "undefined" ? (localStorage.getItem("sw_filter_watchlist") ?? "") : ""
+  );
 
   // Notifications
   const [notifyLevel, setNotifyLevelState] = useState<NotifyLevel>("off");
@@ -213,7 +217,10 @@ export default function LiveFeedPage() {
       <div className="mb-4 flex flex-wrap gap-2">
         <select
           value={filterConfidence}
-          onChange={(e) => setFilterConfidence(e.target.value)}
+          onChange={(e) => {
+            setFilterConfidence(e.target.value);
+            localStorage.setItem("sw_filter_confidence", e.target.value);
+          }}
           className="rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
         >
           {CONFIDENCE_OPTIONS.map((o) => (
@@ -225,7 +232,10 @@ export default function LiveFeedPage() {
 
         <select
           value={filterWatchlistId}
-          onChange={(e) => setFilterWatchlistId(e.target.value)}
+          onChange={(e) => {
+            setFilterWatchlistId(e.target.value);
+            localStorage.setItem("sw_filter_watchlist", e.target.value);
+          }}
           className="rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
         >
           <option value="">All topics</option>
@@ -241,6 +251,8 @@ export default function LiveFeedPage() {
             onClick={() => {
               setFilterConfidence("");
               setFilterWatchlistId("");
+              localStorage.removeItem("sw_filter_confidence");
+              localStorage.removeItem("sw_filter_watchlist");
             }}
             className="rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-300"
           >
