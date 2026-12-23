@@ -2,7 +2,6 @@ from typing import Any
 
 from pydantic import BaseModel, field_validator
 
-
 # ── Watchlist ──────────────────────────────────────────────────────────────────
 
 class WatchlistCreate(BaseModel):
@@ -77,6 +76,7 @@ class StoryResponse(BaseModel):
     updated_at: str
     matched_watchlist_ids: list[int]
     classifier_result: dict[str, Any] | None = None
+    trust_score: float = 0.0
 
 
 class StoryWithItems(StoryResponse):

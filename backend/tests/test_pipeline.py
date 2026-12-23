@@ -287,3 +287,27 @@ async def test_no_latency_when_no_published_at():
     ))
     row = repo.db.execute("SELECT latency_seconds FROM items").fetchone()
     assert row["latency_seconds"] is None
+
+
+# ── Trust scoring ──────────────────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_trust_score_reuters_plus_unknown():
+    repo = _make_repo()
+    pipeline, events = _make_pipeline(repo)
+
+    titles = [
+        "Federal Reserve raises interest rates 25 basis points decision",
+        "Federal Reserve raises interest rates by 25 basis points today",
+    ]
+    for i, (source_name, title) in enumerate(zip(["Reuters", "UnknownBlog"], titles)):
+        await pipeline.ingest(RawItem(
+            source="rss_news", source_name=source_name,
+            title=title,
+            url=f"https://example.com/trust-{i}",
+            published_at="2026-12-17T10:00:00+00:00",
+        ))
+
+    story = events[-1][1]
+    # Reuters=1.0 + UnknownBlog=0.5 (default) = 1.5
+    assert story.trust_score == pytest.approx(1.5)

@@ -34,6 +34,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
 }
 
+SOURCE_TRUST: dict[str, float] = {
+    "Reuters": 1.0,
+    "AP": 1.0,
+    "BBC": 0.9,
+    "Guardian": 0.8,
+}
+
+
 class _SeedEntry(TypedDict):
     name: str
     keywords: list[str]
@@ -92,6 +100,7 @@ def _row_to_story(row: sqlite3.Row) -> StoryResponse:
         updated_at=row["updated_at"],
         matched_watchlist_ids=json.loads(row["matched_watchlist_ids"]),
         classifier_result=json.loads(cache) if cache else None,
+        trust_score=row["trust_score"],
     )
 
 
@@ -269,11 +278,14 @@ class Repository:
         for r in wl_rows:
             wl_ids.update(json.loads(r["matched_watchlist_ids"]))
 
+        trust_score = sum(SOURCE_TRUST.get(name, 0.5) for name in source_names)
+
         self.db.execute(
             """UPDATE stories
-               SET source_count = ?, confidence = ?, updated_at = ?, matched_watchlist_ids = ?
+               SET source_count = ?, confidence = ?, updated_at = ?, matched_watchlist_ids = ?,
+                   trust_score = ?
                WHERE id = ?""",
-            (count, confidence, _now_iso(), json.dumps(sorted(wl_ids)), story_id),
+            (count, confidence, _now_iso(), json.dumps(sorted(wl_ids)), trust_score, story_id),
         )
         self.db.commit()
         story = self.get_story(story_id)

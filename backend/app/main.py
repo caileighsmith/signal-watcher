@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sse_starlette.sse import EventSourceResponse
 
+from .classifier import get_provider
 from .collectors.base import SourceHealth
 from .collectors.bluesky import SOURCE_DISPLAY as BS_DISPLAY
 from .collectors.bluesky import SOURCE_ID as BS_ID
@@ -37,7 +38,6 @@ from .models import (
     WatchlistEntry,
     WatchlistUpdate,
 )
-from .classifier import get_provider
 from .pipeline import Pipeline
 from .repository import Repository
 
@@ -56,7 +56,7 @@ _health_registry: dict[str, SourceHealth] = {
     EDGAR_ID: SourceHealth(source_id=EDGAR_ID, source_name=EDGAR_DISPLAY, poll_interval=600, enabled=False),
 }
 
-_collector_tasks: list[asyncio.Task[None]] = []
+_collector_tasks_by_id: dict[str, asyncio.Task[None]] = {}
 
 
 async def _broadcast(event_type: str, story: Any) -> None:
@@ -70,6 +70,86 @@ async def _broadcast(event_type: str, story: Any) -> None:
     for q in dead:
         if q in _sse_queues:
             _sse_queues.remove(q)
+
+
+async def start_collector(
+    source_id: str,
+    settings: AppSettings,
+    pipeline: Pipeline,
+    repo: Repository,
+) -> "asyncio.Task[None] | None":
+    """Start a collector task for source_id. Returns None if not startable (e.g. missing config)."""
+    if source_id == SOURCE_ID:
+        rss_cfg = settings.sources.get(SOURCE_ID, {})
+        health = _health_registry[SOURCE_ID]
+        health.enabled = True
+        health.poll_interval = int(rss_cfg.get("poll_interval", 300))
+        collector = RSSNewsCollector(pipeline, health)
+        feeds: list[dict[str, str]] = rss_cfg.get("feeds", [])
+        task = asyncio.create_task(
+            collector.run(feeds, health.poll_interval),
+            name="rss_news_collector",
+        )
+        log.info("RSS news collector started, %d feeds, interval=%ds", len(feeds), health.poll_interval)
+        return task
+
+    if source_id == GN_ID:
+        gn_cfg = settings.sources.get(GN_ID, {})
+        health = _health_registry[GN_ID]
+        health.enabled = True
+        health.poll_interval = int(gn_cfg.get("poll_interval", 300))
+        gn_collector = GoogleNewsCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            gn_collector.run(health.poll_interval),
+            name="google_news_collector",
+        )
+        log.info("Google News collector started, interval=%ds", health.poll_interval)
+        return task
+
+    if source_id == HN_ID:
+        hn_cfg = settings.sources.get(HN_ID, {})
+        health = _health_registry[HN_ID]
+        health.enabled = True
+        health.poll_interval = int(hn_cfg.get("poll_interval", 300))
+        hn_collector = HackerNewsCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            hn_collector.run(health.poll_interval),
+            name="hacker_news_collector",
+        )
+        log.info("Hacker News collector started, interval=%ds", health.poll_interval)
+        return task
+
+    if source_id == BS_ID:
+        health = _health_registry[BS_ID]
+        health.enabled = True
+        bs_collector = BlueskyCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            bs_collector.run(),
+            name="bluesky_collector",
+        )
+        log.info("Bluesky collector started")
+        return task
+
+    if source_id == EDGAR_ID:
+        if not config.contact_email:
+            log.warning(
+                "SEC EDGAR collector not started — set CONTACT_EMAIL in backend/.env "
+                "(required by SEC for all automated requests)"
+            )
+            return None
+        edgar_cfg = settings.sources.get(EDGAR_ID, {})
+        health = _health_registry[EDGAR_ID]
+        health.enabled = True
+        health.poll_interval = int(edgar_cfg.get("poll_interval", 600))
+        edgar_collector = SECEdgarCollector(pipeline, health, config.contact_email)
+        task = asyncio.create_task(
+            edgar_collector.run(health.poll_interval),
+            name="sec_edgar_collector",
+        )
+        log.info("SEC EDGAR collector started, interval=%ds", health.poll_interval)
+        return task
+
+    return None
 
 
 # ── Lifespan ───────────────────────────────────────────────────────────────────
@@ -106,82 +186,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     pipeline = Pipeline(repo, _broadcast, provider=ai_provider)
     app.state.repo = repo
     app.state.pipeline = pipeline
-    rss_cfg = settings.sources.get("rss_news", {})
 
-    if rss_cfg.get("enabled", True) and not config.demo_mode:
-        health = _health_registry[SOURCE_ID]
-        health.enabled = True
-        health.poll_interval = int(rss_cfg.get("poll_interval", 300))
-        collector = RSSNewsCollector(pipeline, health)
-        feeds: list[dict[str, str]] = rss_cfg.get("feeds", [])
-        task: asyncio.Task[None] = asyncio.create_task(
-            collector.run(feeds, health.poll_interval),
-            name="rss_news_collector",
-        )
-        _collector_tasks.append(task)
-        log.info("RSS news collector started, %d feeds, interval=%ds", len(feeds), health.poll_interval)
-
-    gn_cfg = settings.sources.get("google_news", {})
-    if gn_cfg.get("enabled", True) and not config.demo_mode:
-        gn_health = _health_registry[GN_ID]
-        gn_health.enabled = True
-        gn_health.poll_interval = int(gn_cfg.get("poll_interval", 300))
-        gn_collector = GoogleNewsCollector(pipeline, repo, gn_health)
-        gn_task: asyncio.Task[None] = asyncio.create_task(
-            gn_collector.run(gn_health.poll_interval),
-            name="google_news_collector",
-        )
-        _collector_tasks.append(gn_task)
-        log.info("Google News collector started, interval=%ds", gn_health.poll_interval)
-
-    hn_cfg = settings.sources.get("hacker_news", {})
-    if hn_cfg.get("enabled", True) and not config.demo_mode:
-        hn_health = _health_registry[HN_ID]
-        hn_health.enabled = True
-        hn_health.poll_interval = int(hn_cfg.get("poll_interval", 300))
-        hn_collector = HackerNewsCollector(pipeline, repo, hn_health)
-        hn_task: asyncio.Task[None] = asyncio.create_task(
-            hn_collector.run(hn_health.poll_interval),
-            name="hacker_news_collector",
-        )
-        _collector_tasks.append(hn_task)
-        log.info("Hacker News collector started, interval=%ds", hn_health.poll_interval)
-
-    bs_cfg = settings.sources.get("bluesky", {})
-    if bs_cfg.get("enabled", True) and not config.demo_mode:
-        bs_health = _health_registry[BS_ID]
-        bs_health.enabled = True
-        bs_collector = BlueskyCollector(pipeline, repo, bs_health)
-        bs_task: asyncio.Task[None] = asyncio.create_task(
-            bs_collector.run(),
-            name="bluesky_collector",
-        )
-        _collector_tasks.append(bs_task)
-        log.info("Bluesky collector started")
-
-    edgar_cfg = settings.sources.get("sec_edgar", {})
-    if edgar_cfg.get("enabled", True) and not config.demo_mode:
-        if not config.contact_email:
-            log.warning(
-                "SEC EDGAR collector not started — set CONTACT_EMAIL in backend/.env "
-                "(required by SEC for all automated requests)"
-            )
-        else:
-            edgar_health = _health_registry[EDGAR_ID]
-            edgar_health.enabled = True
-            edgar_health.poll_interval = int(edgar_cfg.get("poll_interval", 600))
-            edgar_collector = SECEdgarCollector(pipeline, edgar_health, config.contact_email)
-            edgar_task: asyncio.Task[None] = asyncio.create_task(
-                edgar_collector.run(edgar_health.poll_interval),
-                name="sec_edgar_collector",
-            )
-            _collector_tasks.append(edgar_task)
-            log.info("SEC EDGAR collector started, interval=%ds", edgar_health.poll_interval)
+    if not config.demo_mode:
+        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, EDGAR_ID):
+            src_cfg = settings.sources.get(src_id, {})
+            if src_cfg.get("enabled", True):
+                task = await start_collector(src_id, settings, pipeline, repo)
+                if task is not None:
+                    _collector_tasks_by_id[src_id] = task
 
     prune_task: asyncio.Task[None] = asyncio.create_task(
         _prune_loop(repo), name="prune_scheduler"
     )
-    _collector_tasks.append(prune_task)
 
     if config.demo_mode:
         log.info("Demo mode active")
@@ -189,10 +205,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     yield
 
-    for task in _collector_tasks:
+    for task in _collector_tasks_by_id.values():
         task.cancel()
-    await asyncio.gather(*_collector_tasks, return_exceptions=True)
-    _collector_tasks.clear()
+    prune_task.cancel()
+    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, return_exceptions=True)
+    _collector_tasks_by_id.clear()
     log.info("Shutdown complete")
 
 
@@ -336,7 +353,8 @@ async def list_sources() -> list[dict[str, Any]]:
 async def update_source(
     request: Request, source_id: str, body: SourceUpdate
 ) -> dict[str, Any]:
-    settings = _repo(request).get_settings()
+    repo = _repo(request)
+    settings = repo.get_settings()
     src = settings.sources.get(source_id)
     if src is None:
         raise HTTPException(status_code=404, detail="Source not found")
@@ -349,13 +367,27 @@ async def update_source(
         src["feeds"] = body.feeds
 
     settings.sources[source_id] = src
-    _repo(request).save_settings(settings)
+    repo.save_settings(settings)
 
     if source_id in _health_registry:
+        health = _health_registry[source_id]
+
         if body.enabled is not None:
-            _health_registry[source_id].enabled = body.enabled
+            was_enabled = health.enabled
+            if body.enabled and not was_enabled and not config.demo_mode:
+                task = await start_collector(source_id, settings, _pipeline(request), repo)
+                if task is not None:
+                    _collector_tasks_by_id[source_id] = task
+                    log.info("collector %s started via hot-toggle", source_id)
+            elif not body.enabled and was_enabled:
+                existing = _collector_tasks_by_id.pop(source_id, None)
+                if existing is not None:
+                    existing.cancel()
+                    log.info("collector %s stopped via hot-toggle", source_id)
+                health.enabled = False
+
         if body.poll_interval is not None:
-            _health_registry[source_id].poll_interval = body.poll_interval
+            health.poll_interval = body.poll_interval
 
     return {"ok": True}
 

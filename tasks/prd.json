@@ -1,0 +1,316 @@
+{
+  "name": "Signal Watcher — Improvement Suite",
+  "description": "Signal quality, collection, watchlist, UX, AI pipeline, and infrastructure improvements for Signal Watcher — a local-only news monitoring app (FastAPI + SQLite + Next.js 15).",
+  "branchName": "ralph/signal-watcher-improvements",
+  "userStories": [
+    {
+      "id": "US-015",
+      "title": "Hot-toggle collector start/stop",
+      "description": "As a user, I want enabling or disabling a source in Settings to take effect immediately without restarting the backend, so I can turn sources on and off during a session.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — refactor collector startup into a start_collector(source_id, settings) async function; store running tasks in _collector_tasks_by_id: dict[str, asyncio.Task]",
+        "PUT /api/sources/{source_id} — when body.enabled changes: if enabling call start_collector and add to _collector_tasks_by_id; if disabling cancel the existing task and remove it",
+        "Bluesky and stream sources cancel cleanly on disable",
+        "GET /api/sources reflects the runtime enabled state accurately",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 1,
+      "passes": true,
+      "notes": "",
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-002",
+      "title": "Source trust scoring",
+      "description": "As a user, I want well-known outlets (Reuters, AP, BBC) to contribute more weight to a story's confidence, so that a story confirmed by Reuters counts more than one confirmed by an unknown blog.",
+      "acceptanceCriteria": [
+        "backend/app/repository.py — add SOURCE_TRUST: dict[str, float] mapping at module scope (Reuters=1.0, AP=1.0, BBC=0.9, Guardian=0.8; default unmapped to 0.5)",
+        "refresh_story_stats computes trust_score = sum(SOURCE_TRUST.get(name, 0.5) for name in source_names) and stores it in a new trust_score REAL DEFAULT 0 column on stories table",
+        "backend/app/db/init.py — SCHEMA_VERSION bumped, idempotent ALTER TABLE stories ADD COLUMN trust_score REAL DEFAULT 0 migration added",
+        "StoryResponse in backend/app/models.py gains trust_score: float = 0.0",
+        "_row_to_story reads the new column",
+        "frontend/components/StoryCard.tsx shows a small gold dot when trust_score >= 1.5",
+        "New test verifies trust_score calculated correctly for Reuters + unknown source story",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 2,
+      "passes": true,
+      "notes": "",
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-001",
+      "title": "Re-classify stories when source count grows",
+      "description": "As a user, I want stories to be re-evaluated by the AI classifier when a significant number of new sources arrive, so that classifications reflect the full picture rather than a 2-source snapshot.",
+      "acceptanceCriteria": [
+        "backend/app/repository.py — add clear_classifier_cache(story_id: int) method that sets classifier_cache = NULL",
+        "backend/app/pipeline.py — after refresh_story_stats, if updated_story.source_count has grown by 2 or more since last classification, call clear_classifier_cache then re-classify",
+        "Re-classification only fires when mode == 'ai' and provider is not None",
+        "New test: story classified at source_count=2 gets re-classified when source_count reaches 4",
+        "All existing tests in backend/tests/test_classifier.py still pass",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-004",
+      "title": "Full article body fetching for classifier",
+      "description": "As a user, I want the AI classifier to read the first 500 words of the article body rather than just the headline, so that classifications are more accurate.",
+      "acceptanceCriteria": [
+        "backend/app/collectors/rss_news.py — _entry_to_raw also attempts entry.content[0].value if present, strips HTML, truncates to 500 words, populates RawItem.text",
+        "backend/app/collectors/google_news.py — same: populate RawItem.text with up to 500 words of body when available in the feed entry",
+        "backend/app/classifier.py — CLASSIFY_PROMPT updated to include 'Story body (excerpt): {body}' field; AIClassifier.classify passes body truncated to 500 words or 'not available'",
+        "StoryResponse does NOT expose body — it's only used at classify time",
+        "Existing classifier tests still pass with the new prompt field present",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-012",
+      "title": "Why did this match? — keyword chips on items",
+      "description": "As a user, I want to see which keywords triggered a story match when I expand a story card, so I can understand and tune my watchlist.",
+      "acceptanceCriteria": [
+        "backend/app/keyword.py — add find_matched_keywords(text: str, entry: WatchlistEntry) -> list[str] returning the keyword strings from entry.keywords that appeared in text",
+        "backend/app/db/init.py — idempotent ALTER TABLE items ADD COLUMN matched_keywords TEXT NOT NULL DEFAULT '[]' migration; SCHEMA_VERSION bumped",
+        "backend/app/pipeline.py — after find_matching_entry_ids, compute matched_keywords per item and pass to insert_item",
+        "backend/app/repository.py — insert_item stores matched_keywords JSON; _row_to_item reads it",
+        "ItemResponse in backend/app/models.py gains matched_keywords: list[str] = []",
+        "frontend/components/StoryCard.tsx — when expanded, show each item's matched_keywords as small grey chips below the source name",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-013",
+      "title": "Entity extraction via Gemini",
+      "description": "As a user, I want named entities (people, companies, places) extracted from each story and stored, so I can filter stories by entity.",
+      "acceptanceCriteria": [
+        "backend/app/classifier.py — extend CLASSIFY_PROMPT to also request 'entities: [{name, type: person|org|place}]' in the JSON response",
+        "ClassifyResultDict gains entities: list[dict]; to_dict() includes it",
+        "backend/app/db/init.py — add story_entities table: (story_id INTEGER, name TEXT, type TEXT); SCHEMA_VERSION bumped, idempotent migration",
+        "backend/app/repository.py — update_classifier_cache also inserts rows into story_entities (delete existing first); add get_story_entities(story_id) -> list[dict]",
+        "StoryResponse gains entities: list[dict] = []; _row_to_story calls get_story_entities",
+        "frontend/components/StoryCard.tsx — show entity chips (person=blue, org=green, place=amber) below the AI intent badge when entities present",
+        "Existing classifier tests updated for the new JSON shape",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-003",
+      "title": "Recency decay on story cards",
+      "description": "As a user, I want stories that have gone cold (no new sources in 6+ hours) to be visually de-emphasised, so the feed naturally surfaces active breaking news over stale ones.",
+      "acceptanceCriteria": [
+        "frontend/components/StoryCard.tsx — compute hoursStale = (Date.now() - new Date(story.updated_at).getTime()) / 3_600_000; apply opacity-50 class when hoursStale > 6 AND source_count < 3",
+        "Stories with confidence === 'widely_reported' are exempt from decay regardless of age",
+        "No backend changes required",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-008",
+      "title": "Persist feed filters across page refresh",
+      "description": "As a user, I want my selected confidence filter and watchlist topic filter to survive a page refresh, so I don't have to re-apply them every time.",
+      "acceptanceCriteria": [
+        "frontend/app/page.tsx — on mount, read localStorage.getItem('sw_filter_confidence') and localStorage.getItem('sw_filter_watchlist') and use as initial filter state",
+        "On filter change, write updated values to localStorage",
+        "Clear filters button also clears localStorage entries",
+        "No backend changes required",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-009",
+      "title": "Browser push notifications for breaking stories",
+      "description": "As a user, I want my browser to notify me when a widely-reported + breaking story lands on a watched topic, so I don't have to keep the tab open to stay informed.",
+      "acceptanceCriteria": [
+        "frontend/lib/notifications.ts — add requestPermission(): Promise<boolean> and sendNotification(title, body) helpers using the Web Notifications API",
+        "frontend/app/page.tsx — on first load call requestPermission() (only if not previously decided)",
+        "SSE story_created and story_updated events trigger sendNotification when story.confidence === 'widely_reported' AND story.classifier_result?.intent === 'breaking'",
+        "Notification title = watchlist topic name; body = story headline truncated to 100 chars",
+        "No notification fired if document.visibilityState === 'visible'",
+        "Falls back gracefully if Notifications API unsupported",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-006",
+      "title": "Custom RSS feeds per watchlist entry",
+      "description": "As a user, I want to attach specific RSS feed URLs to individual watchlist entries, so I can monitor niche sources for a specific topic without adding them to the global feed list.",
+      "acceptanceCriteria": [
+        "backend/app/models.py — WatchlistCreate and WatchlistEntry gain custom_feeds: list[str] = []",
+        "backend/app/db/init.py — idempotent ALTER TABLE watchlist ADD COLUMN custom_feeds TEXT NOT NULL DEFAULT '[]'; SCHEMA_VERSION bumped",
+        "backend/app/repository.py — create_watchlist_entry and update_watchlist_entry handle custom_feeds; _row_to_watchlist reads it",
+        "backend/app/collectors/rss_news.py — RSSNewsCollector.run accepts optional repo: Repository; each poll also fetches custom_feeds from enabled watchlist entries",
+        "frontend/app/watchlist/page.tsx — add text area for pasting RSS URLs (one per line) below the keyword field; label 'Custom RSS feeds (optional)'",
+        "frontend/lib/types.ts — WatchlistEntry and WatchlistCreate updated with custom_feeds: string[]",
+        "New backend test: custom feed URL on a watchlist entry produces items attributed to that entry",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-007",
+      "title": "LLM-assisted watchlist builder",
+      "description": "As a user, I want to describe a topic in plain English and have Gemini generate the keywords, must-include, and exclude terms automatically, so I don't have to guess at effective keyword sets.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add POST /api/watchlist/generate endpoint accepting {description: str}; calls Gemini requesting {name, keywords[], must_include[], exclude[]} JSON; returns parsed result without writing to DB",
+        "Prompt requests 5-10 keywords, 0-3 must_include, 0-3 exclude as valid JSON",
+        "Returns HTTP 400 if no AI provider configured",
+        "frontend/app/watchlist/page.tsx — add 'Generate with AI' button above create form; shows text input 'Describe what you want to track'; on submit calls POST /api/watchlist/generate and pre-fills form fields",
+        "No secrets exposed to frontend",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-010",
+      "title": "Story evolution timeline",
+      "description": "As a user, I want to see a timeline of how a story developed — when each source picked it up and when its confidence level changed — so I can understand how a story broke and spread.",
+      "acceptanceCriteria": [
+        "backend/app/db/init.py — add story_events table: (id INTEGER PRIMARY KEY, story_id INTEGER REFERENCES stories(id), event_type TEXT, detail TEXT, occurred_at TEXT); SCHEMA_VERSION bumped, idempotent migration",
+        "backend/app/repository.py — add record_story_event(story_id, event_type, detail) and get_story_events(story_id) -> list[dict]",
+        "backend/app/pipeline.py — call record_story_event for: 'source_added' (each new item), 'confidence_changed' (when confidence level changes), 'classified' (when classifier runs)",
+        "StoryWithItems response includes events: list[dict]",
+        "frontend/components/StoryCard.tsx — when expanded, show vertical timeline below items list with icons per event type and relative timestamps",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 12,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-005",
+      "title": "Silence alerts per watchlist topic",
+      "description": "As a user, I want to be alerted when a watchlist topic I normally track goes unusually quiet, so I know if my collectors are broken or if a topic has genuinely gone cold.",
+      "acceptanceCriteria": [
+        "backend/app/repository.py — add get_story_count_since(watchlist_id: int, since_iso: str) -> int method",
+        "backend/app/main.py — add _silence_check_loop(repo) async task running every hour; for each enabled watchlist entry compute average daily story count over last 7 days; if today's count is 0 and 7-day average > 2, broadcast 'silence_alert' SSE event: {watchlist_id, watchlist_name, avg_daily}",
+        "frontend/app/page.tsx — handle silence_alert SSE event: show dismissible amber banner 'No new stories for [topic] — usually sees ~N/day'",
+        "Banner auto-dismisses after 30 seconds or on manual click",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 13,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-011",
+      "title": "Daily digest view",
+      "description": "As a user, I want a daily in-app digest that summarises the top stories per watchlist topic using Gemini, so I can get a quick overview without scrolling through the full feed.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add GET /api/digest endpoint: for each enabled watchlist entry fetches top 5 stories from last 24h by source_count, sends headlines + confidence to Gemini requesting 2-3 sentence summary per topic, returns [{topic, summary, story_count}]",
+        "Returns HTTP 400 if no AI provider configured; caches result in-memory for 1 hour (no DB)",
+        "frontend/app/digest/page.tsx — new page with 'Generate digest' button; shows per-topic summary cards with Gemini-written text; shows 'last generated X minutes ago' and regenerate button",
+        "frontend/components/Nav.tsx — add 'Digest' nav link",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 14,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-016",
+      "title": "Webhook alerts for threshold-crossing stories",
+      "description": "As a user, I want to configure a webhook URL that receives a POST when a story crosses a user-defined threshold, so I can get Slack/Discord alerts without keeping the app open.",
+      "acceptanceCriteria": [
+        "backend/app/models.py — AppSettings gains webhook_url: str = '', webhook_threshold_confidence: str = 'widely_reported', webhook_threshold_intent: str = 'breaking'",
+        "backend/app/main.py — after broadcasting a story event, if webhook_url is set and story matches thresholds, fire async httpx POST to webhook_url with story payload; fire-and-forget, log errors but don't raise",
+        "backend/app/main.py — add POST /api/webhooks/test endpoint that sends a dummy payload to the configured webhook_url",
+        "frontend/app/settings/page.tsx — add Webhook section: URL text input, confidence threshold dropdown, intent threshold dropdown, Save button, and Test button that calls POST /api/webhooks/test",
+        "Webhook URL never logged with the payload contents",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 15,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-014",
+      "title": "Trend detection across stories",
+      "description": "As a user, I want to be alerted when multiple unrelated stories all mention the same entity within a 2-hour window, so I can spot breaking situations before they cluster into one story.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add _trend_check_loop running every 15 minutes; queries story_entities for entities appearing in 5+ distinct stories within last 2 hours; for each such entity broadcast 'trend_alert' SSE event: {entity_name, entity_type, story_count, story_ids}",
+        "Only fires for entity type 'person' or 'org' (not 'place')",
+        "Same entity does not fire again within 1 hour (tracked in-memory set)",
+        "frontend/app/page.tsx — handle trend_alert SSE event: show dismissible indigo banner 'Trending: [Entity] mentioned in N stories in the last 2 hours'",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 16,
+      "passes": false,
+      "notes": "Requires US-013 (entity extraction) to be completed first.",
+      "dependsOn": [
+        "US-013"
+      ]
+    }
+  ],
+  "metadata": {
+    "updatedAt": "2026-12-23T01:42:16.638Z"
+  }
+}
