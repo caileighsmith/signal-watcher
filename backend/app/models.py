@@ -155,3 +155,16 @@ class StoryListResponse(BaseModel):
 
 class DemoInjectRequest(BaseModel):
     items: list[RawItem]
+
+
+# ── Watchlist generation ───────────────────────────────────────────────────────
+
+class WatchlistGenerateRequest(BaseModel):
+    description: str
+
+
+class WatchlistGenerateResponse(BaseModel):
+    name: str
+    keywords: list[str]
+    must_include: list[str] = []
+    exclude: list[str] = []

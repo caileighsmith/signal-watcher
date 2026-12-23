@@ -5,6 +5,7 @@ import type {
   StoryWithItems,
   WatchlistCreate,
   WatchlistEntry,
+  WatchlistGenerateResponse,
 } from "./types";
 
 // Relative path — Next.js rewrites /api/* → backend (see next.config.ts).
@@ -56,6 +57,8 @@ export const api = {
     update: (id: number, body: Partial<WatchlistCreate & { enabled: boolean }>) =>
       put<WatchlistEntry>(`/api/watchlist/${id}`, body),
     delete: (id: number) => del(`/api/watchlist/${id}`),
+    generate: (body: { description: string }) =>
+      post<WatchlistGenerateResponse>("/api/watchlist/generate", body),
   },
   sources: {
     list: () => get<SourceHealth[]>("/api/sources"),

@@ -84,10 +84,32 @@ export default function WatchlistPage() {
   const [customFeeds, setCustomFeeds] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [showGenerate, setShowGenerate] = useState(false);
+  const [generateDescription, setGenerateDescription] = useState("");
+  const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
 
   useEffect(() => {
     api.watchlist.list().then(setEntries).catch(console.error);
   }, []);
+
+  async function handleGenerate() {
+    setGenerateError(null);
+    setGenerating(true);
+    try {
+      const result = await api.watchlist.generate({ description: generateDescription });
+      setName(result.name);
+      setKeywords(result.keywords.join(", "));
+      setMustInclude(result.must_include.join(", "));
+      setExclude(result.exclude.join(", "));
+      setShowGenerate(false);
+      setGenerateDescription("");
+    } catch (err) {
+      setGenerateError(String(err));
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -132,6 +154,48 @@ export default function WatchlistPage() {
   return (
     <div>
       <h1 className="mb-4 text-lg font-semibold">Watchlist</h1>
+
+      {!showGenerate ? (
+        <button
+          type="button"
+          onClick={() => setShowGenerate(true)}
+          className="mb-4 text-xs text-zinc-400 hover:text-zinc-200 underline"
+        >
+          Generate with AI
+        </button>
+      ) : (
+        <div className="mb-4 rounded-lg border border-zinc-700 bg-zinc-900 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-zinc-300">Generate with AI</span>
+            <button
+              type="button"
+              onClick={() => { setShowGenerate(false); setGenerateError(null); }}
+              className="text-xs text-zinc-500 hover:text-zinc-300"
+            >
+              close
+            </button>
+          </div>
+          {generateError && <p className="text-xs text-red-400">{generateError}</p>}
+          <div>
+            <label className="block text-xs text-zinc-400 mb-1">Describe what you want to track</label>
+            <input
+              value={generateDescription}
+              onChange={(e) => setGenerateDescription(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && generateDescription.trim()) handleGenerate(); }}
+              placeholder="e.g. Federal Reserve interest rate decisions and their market impact"
+              className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={generating || !generateDescription.trim()}
+            onClick={handleGenerate}
+            className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
+          >
+            {generating ? "Generating…" : "Generate"}
+          </button>
+        </div>
+      )}
 
       <form onSubmit={handleCreate} className="mb-6 rounded-lg border border-zinc-800 bg-zinc-900 p-4 space-y-3">
         <h2 className="text-sm font-medium text-zinc-300">Add entry</h2>

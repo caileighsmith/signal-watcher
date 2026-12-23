@@ -189,3 +189,39 @@ def get_classifier(mode: str, provider: LLMProvider | None) -> NoopClassifier | 
     if mode == "ai" and provider is not None:
         return AIClassifier(provider)
     return NoopClassifier()
+
+
+# ── Watchlist generation ───────────────────────────────────────────────────────
+
+GENERATE_PROMPT = """\
+You are a news monitoring assistant. Given a topic description, generate a keyword set for a news watchlist.
+
+Topic description: {description}
+
+Respond with ONLY valid JSON in this exact shape:
+{{
+  "name": "short topic label (3-5 words)",
+  "keywords": ["keyword1", "keyword2", ...],
+  "must_include": [],
+  "exclude": []
+}}
+
+Rules:
+- keywords: 5-10 terms covering the topic broadly (single words or short phrases)
+- must_include: 0-3 terms that MUST appear in every matching story (use sparingly)
+- exclude: 0-3 terms to filter out noise
+- name: a concise label for this watchlist entry
+- Never include anything outside the JSON object
+"""
+
+
+def parse_generate_response(raw: str) -> dict[str, Any]:
+    """Parse AI-generated watchlist keyword response into name/keywords/must_include/exclude."""
+    raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    data = json.loads(raw)
+    return {
+        "name": str(data.get("name", "")),
+        "keywords": [str(k) for k in data.get("keywords", [])],
+        "must_include": [str(k) for k in data.get("must_include", [])],
+        "exclude": [str(k) for k in data.get("exclude", [])],
+    }

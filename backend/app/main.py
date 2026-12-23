@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sse_starlette.sse import EventSourceResponse
 
-from .classifier import get_provider
+from .classifier import GENERATE_PROMPT, get_provider, parse_generate_response
 from .collectors.base import SourceHealth
 from .collectors.bluesky import SOURCE_DISPLAY as BS_DISPLAY
 from .collectors.bluesky import SOURCE_ID as BS_ID
@@ -36,6 +36,8 @@ from .models import (
     StoryWithItems,
     WatchlistCreate,
     WatchlistEntry,
+    WatchlistGenerateRequest,
+    WatchlistGenerateResponse,
     WatchlistUpdate,
 )
 from .pipeline import Pipeline
@@ -267,6 +269,32 @@ async def update_watchlist_entry(
 async def delete_watchlist_entry(request: Request, entry_id: int) -> None:
     if not _repo(request).delete_watchlist_entry(entry_id):
         raise HTTPException(status_code=404, detail="Watchlist entry not found")
+
+
+@app.post("/api/watchlist/generate", response_model=WatchlistGenerateResponse)
+async def generate_watchlist_entry(request: Request, body: WatchlistGenerateRequest) -> WatchlistGenerateResponse:
+    settings = _repo(request).get_settings()
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if provider is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No API key configured for provider '{settings.ai_provider}'. Add it to backend/.env.",
+        )
+    prompt = GENERATE_PROMPT.format(description=body.description)
+    try:
+        raw = await provider.complete(prompt)
+        parsed = parse_generate_response(raw)
+        return WatchlistGenerateResponse(**parsed)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI provider error: {exc}") from exc
 
 
 # ── Stories ────────────────────────────────────────────────────────────────────

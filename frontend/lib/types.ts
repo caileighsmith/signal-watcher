@@ -92,3 +92,10 @@ export interface AppSettings {
   contact_email: string;
   sources: Record<string, unknown>;
 }
+
+export interface WatchlistGenerateResponse {
+  name: string;
+  keywords: string[];
+  must_include: string[];
+  exclude: string[];
+}
