@@ -34,6 +34,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "wikipedia": {"enabled": True, "poll_interval": 90, "feeds": []},
         "github": {"enabled": True, "poll_interval": 600, "feeds": []},
         "sec_edgar": {"enabled": True, "poll_interval": 600, "feeds": []},
+        "courtlistener": {"enabled": True, "poll_interval": 900, "feeds": []},
     },
 }
 

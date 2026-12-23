@@ -1,0 +1,30 @@
+{
+  "count": 3,
+  "results": [
+    {
+      "case_name": "AI Regulation Coalition v. Federal Trade Commission",
+      "absolute_url": "/docket/12345/ai-regulation-coalition-v-federal-trade-commission/",
+      "date_filed": "2026-11-01"
+    },
+    {
+      "case_name": "United States v. AI Safety Institute",
+      "absolute_url": "/docket/12346/united-states-v-ai-safety-institute/",
+      "date_filed": "2026-10-15"
+    },
+    {
+      "case_name": "AI Act Compliance Group v. Department of Commerce",
+      "absolute_url": "/docket/12347/ai-act-compliance-group-v-department-of-commerce/",
+      "date_filed": "2026-09-20"
+    },
+    {
+      "case_name": "",
+      "absolute_url": "/docket/12348/missing-case-name/",
+      "date_filed": "2026-09-01"
+    },
+    {
+      "case_name": "Valid Case But Missing URL",
+      "absolute_url": "",
+      "date_filed": "2026-09-01"
+    }
+  ]
+}
