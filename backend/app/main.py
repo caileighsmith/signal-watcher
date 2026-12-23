@@ -1,16 +1,18 @@
 import asyncio
 import csv
+import hmac
 import io
 import json
 import logging
 import logging.config
+import os
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from sse_starlette.sse import EventSourceResponse
@@ -49,9 +51,10 @@ from .collectors.wikipedia import SOURCE_DISPLAY as WIKIPEDIA_DISPLAY
 from .collectors.wikipedia import SOURCE_ID as WIKIPEDIA_ID
 from .collectors.wikipedia import WikipediaCollector
 from .config import config
-from .db.init import init_db
+from .db.init import SCHEMA_VERSION, init_db
 from .demo import FIXTURE_ITEMS, run_demo
 from .models import (
+    AdminAuthRequest,
     AppSettings,
     DemoInjectRequest,
     DigestResponse,
@@ -103,6 +106,10 @@ _last_digest_fired_key: str = ""
 
 # Story IDs that have already received a "went cold" Slack alert (in-memory, resets on restart)
 _cold_story_alerted: set[int] = set()
+
+# Admin: app start time for uptime reporting, and paused collector source IDs
+_app_start_time: datetime = datetime.now(UTC)
+_paused_collector_source_ids: set[str] = set()
 
 
 _CONFIDENCE_RANK = {"unconfirmed": 0, "multiple": 1, "widely_reported": 2}
@@ -451,6 +458,8 @@ async def _cold_story_loop(repo: Repository) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    global _app_start_time
+    _app_start_time = datetime.now(UTC)
     conn = init_db(config.db_path)
     repo = Repository(conn)
     repo.seed_watchlist_if_empty()
@@ -914,6 +923,136 @@ async def test_ai_connection(request: Request) -> dict[str, str]:
         return {"response": response}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# ── Admin ──────────────────────────────────────────────────────────────────────
+
+def _require_admin_token(x_admin_token: str = Header(default="", alias="x-admin-token")) -> None:
+    if not config.admin_password:
+        raise HTTPException(status_code=503, detail="Admin password not configured")
+    if not hmac.compare_digest(x_admin_token, config.admin_password):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+@app.post("/api/admin/auth")
+async def admin_auth(body: AdminAuthRequest) -> dict[str, bool]:
+    if not config.admin_password:
+        raise HTTPException(status_code=503, detail="Admin password not configured")
+    if not hmac.compare_digest(body.password, config.admin_password):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return {"ok": True}
+
+
+@app.get("/api/admin/status")
+async def admin_status(
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, Any]:
+    repo = _repo(request)
+    db = repo.db
+    story_count: int = db.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
+    item_count: int = db.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+    since_24h = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
+    items_last_24h: int = db.execute(
+        "SELECT COUNT(*) FROM items WHERE seen_at >= ?", (since_24h,)
+    ).fetchone()[0]
+    db_size_bytes = 0
+    try:
+        db_size_bytes = os.path.getsize(config.db_path)
+    except OSError:
+        pass
+    uptime_seconds = int((datetime.now(UTC) - _app_start_time).total_seconds())
+    collector_states = {
+        src_id: (
+            "running"
+            if src_id in _collector_tasks_by_id and not _collector_tasks_by_id[src_id].done()
+            else "stopped"
+        )
+        for src_id in _health_registry
+    }
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "story_count": story_count,
+        "item_count": item_count,
+        "items_last_24h": items_last_24h,
+        "db_size_bytes": db_size_bytes,
+        "uptime_seconds": uptime_seconds,
+        "collector_states": collector_states,
+    }
+
+
+@app.get("/api/admin/webhooks")
+async def admin_webhooks(_: None = Depends(_require_admin_token)) -> dict[str, bool]:
+    return {
+        "breaking": config.slack_breaking_configured,
+        "digest": config.slack_digest_configured,
+        "cold_story": config.slack_cold_story_configured,
+        "trend": config.slack_trend_configured,
+        "silence": config.slack_silence_configured,
+    }
+
+
+@app.post("/api/admin/webhooks/test/{alert_type}")
+async def admin_test_webhook(
+    alert_type: str,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, str]:
+    _alert_urls: dict[str, str] = {
+        "breaking": config.slack_breaking_webhook_url or config.slack_webhook_url,
+        "digest": config.slack_digest_webhook_url or config.slack_webhook_url,
+        "cold_story": config.slack_cold_story_webhook_url or config.slack_webhook_url,
+        "trend": config.slack_trend_webhook_url or config.slack_webhook_url,
+        "silence": config.slack_silence_webhook_url or config.slack_webhook_url,
+    }
+    if alert_type not in _alert_urls:
+        raise HTTPException(status_code=400, detail=f"Unknown alert type '{alert_type}'")
+    url = _alert_urls[alert_type]
+    if not url:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No webhook URL configured for alert type '{alert_type}'",
+        )
+    try:
+        await _post_slack(url, f"Signal Watcher test — {alert_type} webhook is working")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Webhook delivery failed: {type(exc).__name__}") from exc
+    return {"ok": "true"}
+
+
+@app.post("/api/admin/collectors/pause")
+async def admin_collectors_pause(_: None = Depends(_require_admin_token)) -> dict[str, Any]:
+    paused = []
+    for src_id, task in list(_collector_tasks_by_id.items()):
+        task.cancel()
+        _paused_collector_source_ids.add(src_id)
+        paused.append(src_id)
+    _collector_tasks_by_id.clear()
+    return {"paused": paused}
+
+
+@app.post("/api/admin/collectors/resume")
+async def admin_collectors_resume(
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, Any]:
+    settings = _repo(request).get_settings()
+    resumed = []
+    for src_id in list(_paused_collector_source_ids):
+        task = await start_collector(src_id, settings, _pipeline(request), _repo(request))
+        if task is not None:
+            _collector_tasks_by_id[src_id] = task
+            resumed.append(src_id)
+    _paused_collector_source_ids.clear()
+    return {"resumed": resumed}
+
+
+@app.post("/api/admin/classifier/clear-all")
+async def admin_classifier_clear_all(
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, bool]:
+    _repo(request).clear_all_classifier_cache()
+    return {"ok": True}
 
 
 # ── Demo / test injection ──────────────────────────────────────────────────────

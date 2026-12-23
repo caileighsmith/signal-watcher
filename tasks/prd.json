@@ -660,11 +660,12 @@
         "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
       ],
       "priority": 33,
-      "passes": false,
+      "passes": true,
       "notes": "ADMIN_PASSWORD goes in backend/.env only. x-admin-token is the password itself sent as a header — simple, no JWT needed for a local app.",
       "dependsOn": [
         "US-032"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-034",
@@ -692,6 +693,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-23T17:00:05.625Z"
+    "updatedAt": "2026-12-23T17:04:34.304Z"
   }
 }

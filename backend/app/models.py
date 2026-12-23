@@ -218,3 +218,9 @@ class WatchlistTemperature(BaseModel):
     stories_last_2h: int
     avg_daily_per_2h: float
     ratio: float
+
+
+# ── Admin ───────────────────────────────────────────────────────────────────────
+
+class AdminAuthRequest(BaseModel):
+    password: str

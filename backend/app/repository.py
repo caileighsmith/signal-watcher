@@ -475,6 +475,12 @@ class Repository:
         )
         self.db.commit()
 
+    def clear_all_classifier_cache(self) -> None:
+        self.db.execute(
+            "UPDATE stories SET classifier_cache = NULL, classifier_source_count = NULL"
+        )
+        self.db.commit()
+
     def set_slack_thread_ts(self, story_id: int, ts: str) -> None:
         self.db.execute(
             "UPDATE stories SET slack_thread_ts = ? WHERE id = ?",

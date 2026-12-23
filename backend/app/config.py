@@ -20,7 +20,12 @@ class Config(BaseSettings):
     slack_cold_story_webhook_url: str = ""
     slack_trend_webhook_url: str = ""
     slack_silence_webhook_url: str = ""
+    admin_password: str = ""
     db_path: str = str(Path(__file__).parent.parent / "data" / "signal_watcher.db")
+
+    @property
+    def admin_configured(self) -> bool:
+        return bool(self.admin_password)
 
     @property
     def anthropic_configured(self) -> bool:
