@@ -27,10 +27,10 @@ export function browserPermission(): NotificationPermission | "unsupported" {
   return Notification.permission;
 }
 
-export async function requestPermission(): Promise<NotificationPermission> {
-  if (!("Notification" in window)) return "denied";
-  if (Notification.permission !== "default") return Notification.permission;
-  return Notification.requestPermission();
+export async function requestPermission(): Promise<boolean> {
+  if (!("Notification" in window)) return false;
+  if (Notification.permission !== "default") return Notification.permission === "granted";
+  return (await Notification.requestPermission()) === "granted";
 }
 
 export function meetsThreshold(confidence: string, level: NotifyLevel): boolean {
@@ -38,17 +38,18 @@ export function meetsThreshold(confidence: string, level: NotifyLevel): boolean 
   return (RANK[confidence] ?? 0) >= (RANK[level] ?? 999);
 }
 
-export function fire(storyId: number, headline: string, confidence: string): void {
+export function sendNotification(title: string, body: string): void {
   if (typeof window === "undefined" || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
-
-  const body = headline.length > 120 ? headline.slice(0, 117) + "…" : headline;
-  const n = new Notification(`Signal Watcher · ${LABELS[confidence] ?? confidence}`, {
-    body,
-    tag: String(storyId), // deduplicates if the same story fires twice
-  });
+  if (document.visibilityState === "visible") return;
+  const truncated = body.length > 100 ? body.slice(0, 97) + "…" : body;
+  const n = new Notification(title, { body: truncated });
   n.onclick = () => {
     window.focus();
     n.close();
   };
+}
+
+export function fire(storyId: number, headline: string, confidence: string): void {
+  sendNotification(`Signal Watcher · ${LABELS[confidence] ?? confidence}`, headline);
 }

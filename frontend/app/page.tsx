@@ -7,11 +7,10 @@ import { StoryCard } from "@/components/StoryCard";
 import {
   type NotifyLevel,
   browserPermission,
-  fire,
   getSavedLevel,
-  meetsThreshold,
   requestPermission,
   saveLevel,
+  sendNotification,
 } from "@/lib/notifications";
 
 const PAGE_SIZE = 50;
@@ -47,11 +46,13 @@ export default function LiveFeedPage() {
   const notifyLevelRef = useRef<NotifyLevel>("off");
   const notifiedRef = useRef<Set<number>>(new Set());
   const initialLoadedRef = useRef(false);
+  const watchlistNamesRef = useRef<Record<number, string>>({});
 
   const cursorRef = useRef<string | null>(null);
   const filterRef = useRef({ confidence: "", watchlistId: "" });
 
-  // Seed notification state from localStorage / browser on mount
+  // Seed notification state from localStorage / browser on mount.
+  // Auto-request if the user hasn't made a decision yet (permission === "default").
   useEffect(() => {
     const perm = browserPermission();
     setNotifyPermission(perm);
@@ -59,14 +60,16 @@ export default function LiveFeedPage() {
       const saved = getSavedLevel();
       setNotifyLevelState(saved);
       notifyLevelRef.current = saved;
+    } else if (perm === "default") {
+      void requestPermission().then(() => setNotifyPermission(browserPermission()));
     }
   }, []);
 
   async function handleNotifyLevel(level: NotifyLevel) {
     if (level !== "off") {
-      const perm = await requestPermission();
-      setNotifyPermission(perm);
-      if (perm !== "granted") return;
+      const granted = await requestPermission();
+      setNotifyPermission(browserPermission());
+      if (!granted) return;
     }
     saveLevel(level);
     setNotifyLevelState(level);
@@ -108,9 +111,9 @@ export default function LiveFeedPage() {
   useEffect(() => {
     api.watchlist.list().then((entries) => {
       setWatchlistEntries(entries as WatchlistEntry[]);
-      setWatchlistNames(
-        Object.fromEntries((entries as WatchlistEntry[]).map((e) => [e.id, e.name]))
-      );
+      const names = Object.fromEntries((entries as WatchlistEntry[]).map((e) => [e.id, e.name]));
+      setWatchlistNames(names);
+      watchlistNamesRef.current = names;
     });
   }, []);
 
@@ -122,14 +125,20 @@ export default function LiveFeedPage() {
     es.onerror = () => setConnected(false);
 
     const handleStory = (story: StoryResponse) => {
-      // Notification — fire once per story when it first meets the threshold.
+      // Notification — fire once per story when it's widely_reported + breaking.
       // initialLoadedRef prevents spamming on page load.
       if (
         initialLoadedRef.current &&
         !notifiedRef.current.has(story.id) &&
-        meetsThreshold(story.confidence, notifyLevelRef.current)
+        story.confidence === "widely_reported" &&
+        story.classifier_result?.intent === "breaking" &&
+        notifyLevelRef.current !== "off"
       ) {
-        fire(story.id, story.headline, story.confidence);
+        const topicName =
+          story.matched_watchlist_ids.length > 0
+            ? (watchlistNamesRef.current[story.matched_watchlist_ids[0]] ?? "Signal Watcher")
+            : "Signal Watcher";
+        sendNotification(topicName, story.headline);
         notifiedRef.current.add(story.id);
       }
 
