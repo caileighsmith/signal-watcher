@@ -7,6 +7,7 @@ import type {
   WatchlistCreate,
   WatchlistEntry,
   WatchlistGenerateResponse,
+  WatchlistStats,
   WatchlistTemperature,
 } from "./types";
 
@@ -62,6 +63,7 @@ export const api = {
     delete: (id: number) => del(`/api/watchlist/${id}`),
     generate: (body: { description: string }) =>
       post<WatchlistGenerateResponse>("/api/watchlist/generate", body),
+    stats: (id: number) => get<WatchlistStats>(`/api/watchlist/${id}/stats`),
   },
   sources: {
     list: () => get<SourceHealth[]>("/api/sources"),

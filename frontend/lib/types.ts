@@ -133,3 +133,9 @@ export interface WatchlistTemperature {
   avg_daily_per_2h: number;
   ratio: number;
 }
+
+export interface WatchlistStats {
+  keyword_counts: Record<string, number>;
+  total_stories_7d: number;
+  total_items_7d: number;
+}

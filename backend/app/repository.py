@@ -597,6 +597,33 @@ class Repository:
         ).fetchall()
         return sum(1 for r in rows if watchlist_id in json.loads(r["matched_watchlist_ids"]))
 
+    def get_watchlist_keyword_stats(self, watchlist_id: int) -> dict[str, Any]:
+        entry = self.get_watchlist_entry(watchlist_id)
+        if entry is None:
+            return {"keyword_counts": {}, "total_stories_7d": 0, "total_items_7d": 0}
+        keyword_counts: dict[str, int] = {kw: 0 for kw in entry.keywords}
+        cutoff = (datetime.now(UTC) - timedelta(days=7)).isoformat()
+        rows = self.db.execute(
+            "SELECT story_id, matched_watchlist_ids, matched_keywords FROM items WHERE seen_at >= ?",
+            (cutoff,),
+        ).fetchall()
+        story_ids: set[int] = set()
+        total_items = 0
+        for row in rows:
+            wl_ids: list[int] = json.loads(row["matched_watchlist_ids"])
+            if watchlist_id not in wl_ids:
+                continue
+            total_items += 1
+            if row["story_id"] is not None:
+                story_ids.add(row["story_id"])
+            for kw in json.loads(row["matched_keywords"]):
+                keyword_counts[kw] = keyword_counts.get(kw, 0) + 1
+        return {
+            "keyword_counts": keyword_counts,
+            "total_stories_7d": len(story_ids),
+            "total_items_7d": total_items,
+        }
+
     def prune_old_items(self, days: int) -> int:
         cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
         cur = self.db.execute("DELETE FROM items WHERE seen_at < ?", (cutoff,))

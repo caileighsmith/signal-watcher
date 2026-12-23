@@ -584,6 +584,13 @@ async def delete_watchlist_entry(request: Request, entry_id: int) -> None:
         raise HTTPException(status_code=404, detail="Watchlist entry not found")
 
 
+@app.get("/api/watchlist/{entry_id}/stats")
+async def watchlist_entry_stats(request: Request, entry_id: int) -> dict[str, Any]:
+    if _repo(request).get_watchlist_entry(entry_id) is None:
+        raise HTTPException(status_code=404, detail="Watchlist entry not found")
+    return _repo(request).get_watchlist_keyword_stats(entry_id)
+
+
 @app.post("/api/watchlist/generate", response_model=WatchlistGenerateResponse)
 async def generate_watchlist_entry(request: Request, body: WatchlistGenerateRequest) -> WatchlistGenerateResponse:
     settings = _repo(request).get_settings()
