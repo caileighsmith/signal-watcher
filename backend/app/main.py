@@ -98,15 +98,18 @@ _trend_fired_at: dict[str, datetime] = {}
 _CONFIDENCE_RANK = {"unconfirmed": 0, "multiple": 1, "widely_reported": 2}
 
 
-async def _post_slack(url: str, text: str) -> None:
+async def _post_slack(url: str, text: str, channel: str = "") -> None:
+    payload: dict[str, str] = {"text": text}
+    if channel:
+        payload["channel"] = channel
     async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.post(url, json={"text": text})
+        r = await client.post(url, json=payload)
         r.raise_for_status()
 
 
-async def _fire_and_forget_slack(url: str, text: str) -> None:
+async def _fire_and_forget_slack(url: str, text: str, channel: str = "") -> None:
     try:
-        await _post_slack(url, text)
+        await _post_slack(url, text, channel)
     except Exception as exc:
         log.warning("slack webhook failed: %s", type(exc).__name__)
 
@@ -363,11 +366,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         if intent != cfg.webhook_threshold_intent:
             return
         watchlist = repo.get_watchlist()
-        topics = [w.name for w in watchlist if w.id in story.matched_watchlist_ids]
-        topic = topics[0] if topics else "Signal"
+        matched = [w for w in watchlist if w.id in story.matched_watchlist_ids]
+        topic = matched[0].name if matched else "Signal"
+        slack_channel = matched[0].slack_channel if matched else ""
         text = f"*{topic}* — {story.headline}\n{story.confidence} · {intent} · {story.source_count} sources"
         asyncio.create_task(
-            _fire_and_forget_slack(config.slack_webhook_url, text),
+            _fire_and_forget_slack(config.slack_webhook_url, text, slack_channel),
             name="slack_alert",
         )
 
@@ -445,6 +449,7 @@ async def create_watchlist_entry(request: Request, body: WatchlistCreate) -> Wat
         exclude=body.exclude,
         enabled=body.enabled,
         custom_feeds=body.custom_feeds,
+        slack_channel=body.slack_channel,
     )
 
 

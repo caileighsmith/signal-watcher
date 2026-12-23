@@ -11,6 +11,7 @@ class WatchlistCreate(BaseModel):
     exclude: list[str] = []
     enabled: bool = True
     custom_feeds: list[str] = []
+    slack_channel: str = ""
 
     @field_validator("keywords")
     @classmethod
@@ -27,6 +28,7 @@ class WatchlistUpdate(BaseModel):
     exclude: list[str] | None = None
     enabled: bool | None = None
     custom_feeds: list[str] | None = None
+    slack_channel: str | None = None
 
 
 class WatchlistEntry(BaseModel):
@@ -38,6 +40,7 @@ class WatchlistEntry(BaseModel):
     enabled: bool
     created_at: str
     custom_feeds: list[str] = []
+    slack_channel: str = ""
 
 
 # ── Items ──────────────────────────────────────────────────────────────────────

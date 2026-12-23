@@ -420,11 +420,12 @@
         "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
       ],
       "priority": 21,
-      "passes": false,
+      "passes": true,
       "notes": "Requires SLACK_WEBHOOK_URL in backend/.env (US-016).",
       "dependsOn": [
         "US-016"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-022",
@@ -609,6 +610,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-23T16:06:41.831Z"
+    "updatedAt": "2026-12-23T16:10:38.796Z"
   }
 }

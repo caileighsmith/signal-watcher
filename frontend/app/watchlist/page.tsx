@@ -70,6 +70,12 @@ function EntryRow({
             {entry.custom_feeds.join(", ")}
           </div>
         )}
+        {entry.slack_channel && (
+          <div>
+            <span className="text-zinc-500">slack channel: </span>
+            {entry.slack_channel}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -82,6 +88,7 @@ export default function WatchlistPage() {
   const [mustInclude, setMustInclude] = useState("");
   const [exclude, setExclude] = useState("");
   const [customFeeds, setCustomFeeds] = useState("");
+  const [slackChannel, setSlackChannel] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [showGenerate, setShowGenerate] = useState(false);
@@ -127,6 +134,7 @@ export default function WatchlistPage() {
         must_include: parseKeywords(mustInclude),
         exclude: parseKeywords(exclude),
         custom_feeds: customFeeds.split("\n").map((s) => s.trim()).filter(Boolean),
+        slack_channel: slackChannel.trim(),
       });
       setEntries((prev) => [...prev, created]);
       setName("");
@@ -134,6 +142,7 @@ export default function WatchlistPage() {
       setMustInclude("");
       setExclude("");
       setCustomFeeds("");
+      setSlackChannel("");
     } catch (err) {
       setFormError(String(err));
     } finally {
@@ -232,6 +241,17 @@ export default function WatchlistPage() {
             placeholder="https://example.com/feed.xml"
             rows={3}
             className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600 resize-y"
+          />
+        </div>
+        <div>
+          <label className="block text-xs text-zinc-400 mb-1">
+            Slack channel <span className="text-zinc-600">(optional)</span>
+          </label>
+          <input
+            value={slackChannel}
+            onChange={(e) => setSlackChannel(e.target.value)}
+            placeholder="#signal-topic"
+            className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
           />
         </div>
         {/* Reddit subreddits field — hidden until OAuth credentials are configured */}

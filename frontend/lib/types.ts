@@ -7,6 +7,7 @@ export interface WatchlistEntry {
   enabled: boolean;
   created_at: string;
   custom_feeds: string[];
+  slack_channel: string;
 }
 
 export interface WatchlistCreate {
@@ -16,6 +17,7 @@ export interface WatchlistCreate {
   exclude?: string[];
   enabled?: boolean;
   custom_feeds?: string[];
+  slack_channel?: string;
 }
 
 export interface ItemResponse {
