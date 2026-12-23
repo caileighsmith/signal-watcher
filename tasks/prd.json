@@ -691,9 +691,33 @@
         "US-033"
       ],
       "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-035",
+      "title": "Move Slack webhook URLs to DB — manage from admin UI",
+      "description": "As an admin, I want to set and update each Slack webhook URL directly in the admin panel UI, so I never need to touch .env or restart the backend to change where alerts go.",
+      "acceptanceCriteria": [
+        "backend/app/db/init.py — add a slack_webhooks table: (alert_type TEXT PRIMARY KEY, url TEXT NOT NULL DEFAULT ''); seed rows for types: breaking, digest, cold_story, trend, silence; SCHEMA_VERSION bumped, idempotent migration",
+        "backend/app/repository.py — add get_slack_webhook(alert_type: str) -> str and set_slack_webhook(alert_type: str, url: str) methods",
+        "backend/app/main.py — remove all config.slack_*_webhook_url references; instead call repo.get_slack_webhook(type) at alert-fire time to get the current URL (falls back to config.slack_webhook_url if DB row is empty)",
+        "backend/app/main.py — add GET /api/admin/webhooks returning {breaking: url_or_empty, digest: url_or_empty, cold_story: url_or_empty, trend: url_or_empty, silence: url_or_empty} — requires x-admin-token; URLs ARE returned to the admin frontend (they are not API keys)",
+        "backend/app/main.py — add PUT /api/admin/webhooks/{alert_type} accepting {url: str} that calls repo.set_slack_webhook; returns 400 if alert_type not one of the five valid types",
+        "frontend/app/admin/page.tsx — replace the 'configured/not configured' webhook section with editable text inputs: one row per alert type showing the current URL in an input field with a Save button (PUT /api/admin/webhooks/{type}) and a Test button (POST /api/admin/webhooks/test/{type}); show success/error inline per row",
+        "Existing SLACK_WEBHOOK_URL in .env continues to work as a global fallback if a specific DB URL is empty — no breaking change",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 35,
+      "passes": true,
+      "notes": "Webhook URLs are not API keys — fine to store in SQLite and return to the admin frontend. Only actual secret keys (Gemini, Anthropic, OpenAI, ADMIN_PASSWORD) stay in .env.",
+      "dependsOn": [
+        "US-033"
+      ],
+      "completionNotes": "Completed by agent"
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-23T17:07:02.588Z"
+    "updatedAt": "2026-12-23T17:52:20.657Z"
   }
 }

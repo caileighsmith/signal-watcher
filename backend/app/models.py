@@ -224,3 +224,7 @@ class WatchlistTemperature(BaseModel):
 
 class AdminAuthRequest(BaseModel):
     password: str
+
+
+class WebhookUrlBody(BaseModel):
+    url: str

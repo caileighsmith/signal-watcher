@@ -13,12 +13,12 @@ interface AdminStatus {
   collector_states: Record<string, "running" | "stopped">;
 }
 
-interface WebhookStatus {
-  breaking: boolean;
-  digest: boolean;
-  cold_story: boolean;
-  trend: boolean;
-  silence: boolean;
+interface WebhookUrls {
+  breaking: string;
+  digest: string;
+  cold_story: string;
+  trend: string;
+  silence: string;
 }
 
 interface AiStatus {
@@ -213,13 +213,38 @@ const WEBHOOK_LABELS: Record<string, string> = {
 };
 
 function WebhooksSection() {
-  const [webhooks, setWebhooks] = useState<WebhookStatus | null>(null);
+  const [webhooks, setWebhooks] = useState<WebhookUrls | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [saveState, setSaveState] = useState<Record<string, "idle" | "loading" | "ok" | "error">>({});
+  const [saveMsg, setSaveMsg] = useState<Record<string, string>>({});
   const [testState, setTestState] = useState<Record<string, "idle" | "loading" | "ok" | "error">>({});
   const [testMsg, setTestMsg] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    adminFetch<WebhookStatus>("/api/admin/webhooks").then(setWebhooks).catch(() => undefined);
+    adminFetch<WebhookUrls>("/api/admin/webhooks")
+      .then((data) => {
+        setWebhooks(data);
+        setDrafts({ ...data });
+      })
+      .catch(() => undefined);
   }, []);
+
+  async function saveWebhook(type: string) {
+    setSaveState((p) => ({ ...p, [type]: "loading" }));
+    setSaveMsg((p) => ({ ...p, [type]: "" }));
+    try {
+      await adminFetch<{ ok: string }>(`/api/admin/webhooks/${type}`, {
+        method: "PUT",
+        body: JSON.stringify({ url: drafts[type] ?? "" }),
+      });
+      setWebhooks((prev) => prev ? { ...prev, [type]: drafts[type] ?? "" } : prev);
+      setSaveState((p) => ({ ...p, [type]: "ok" }));
+      setSaveMsg((p) => ({ ...p, [type]: "Saved" }));
+    } catch (e: unknown) {
+      setSaveState((p) => ({ ...p, [type]: "error" }));
+      setSaveMsg((p) => ({ ...p, [type]: String(e).replace("Error: ", "") }));
+    }
+  }
 
   async function testWebhook(type: string) {
     setTestState((p) => ({ ...p, [type]: "loading" }));
@@ -238,30 +263,49 @@ function WebhooksSection() {
 
   return (
     <div className="rounded-lg bg-zinc-900 divide-y divide-zinc-800">
-      {(Object.keys(WEBHOOK_LABELS) as (keyof WebhookStatus)[]).map((type) => {
-        const configured = webhooks[type];
+      {(Object.keys(WEBHOOK_LABELS) as (keyof WebhookUrls)[]).map((type) => {
+        const ss = saveState[type] ?? "idle";
         const ts = testState[type] ?? "idle";
+        const hasUrl = !!(webhooks[type]);
         return (
-          <div key={type} className="flex items-center gap-4 px-4 py-3">
-            <span className="w-28 text-sm text-zinc-200">{WEBHOOK_LABELS[type]}</span>
-            {configured ? (
-              <span className="text-xs font-medium text-green-500">Configured</span>
-            ) : (
-              <span className="text-xs text-zinc-600">Not configured</span>
-            )}
-            {configured && (
+          <div key={type} className="px-4 py-3 space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="w-28 shrink-0 text-sm text-zinc-200">{WEBHOOK_LABELS[type]}</span>
+              <input
+                type="text"
+                value={drafts[type] ?? ""}
+                onChange={(e) => setDrafts((p) => ({ ...p, [type]: e.target.value }))}
+                placeholder="https://hooks.slack.com/…"
+                className="min-w-0 flex-1 rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
+              />
+              <button
+                onClick={() => void saveWebhook(type)}
+                disabled={ss === "loading"}
+                className="shrink-0 rounded bg-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-600 disabled:opacity-50"
+              >
+                {ss === "loading" ? "Saving…" : "Save"}
+              </button>
               <button
                 onClick={() => void testWebhook(type)}
-                disabled={ts === "loading"}
-                className="ml-auto rounded bg-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-600 disabled:opacity-50"
+                disabled={ts === "loading" || !hasUrl}
+                className="shrink-0 rounded bg-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-600 disabled:opacity-50"
               >
                 {ts === "loading" ? "Sending…" : "Test"}
               </button>
-            )}
-            {testMsg[type] && (
-              <span className={`text-xs ${ts === "error" ? "text-red-400" : "text-green-500"}`}>
-                {testMsg[type]}
-              </span>
+            </div>
+            {(saveMsg[type] || testMsg[type]) && (
+              <div className="flex gap-4 pl-[7.5rem] text-xs">
+                {saveMsg[type] && (
+                  <span className={ss === "error" ? "text-red-400" : "text-green-500"}>
+                    {saveMsg[type]}
+                  </span>
+                )}
+                {testMsg[type] && (
+                  <span className={ts === "error" ? "text-red-400" : "text-green-500"}>
+                    {testMsg[type]}
+                  </span>
+                )}
+              </div>
             )}
           </div>
         );

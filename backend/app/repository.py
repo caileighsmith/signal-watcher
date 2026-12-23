@@ -630,6 +630,20 @@ class Repository:
             "total_items_7d": total_items,
         }
 
+    def get_slack_webhook(self, alert_type: str) -> str:
+        row = self.db.execute(
+            "SELECT url FROM slack_webhooks WHERE alert_type = ?", (alert_type,)
+        ).fetchone()
+        return row["url"] if row else ""
+
+    def set_slack_webhook(self, alert_type: str, url: str) -> None:
+        self.db.execute(
+            "INSERT INTO slack_webhooks (alert_type, url) VALUES (?, ?) "
+            "ON CONFLICT(alert_type) DO UPDATE SET url = excluded.url",
+            (alert_type, url),
+        )
+        self.db.commit()
+
     def prune_old_items(self, days: int) -> int:
         cutoff = (datetime.now(UTC) - timedelta(days=days)).isoformat()
         cur = self.db.execute("DELETE FROM items WHERE seen_at < ?", (cutoff,))

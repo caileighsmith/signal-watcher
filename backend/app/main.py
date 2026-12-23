@@ -70,6 +70,7 @@ from .models import (
     WatchlistGenerateResponse,
     WatchlistTemperature,
     WatchlistUpdate,
+    WebhookUrlBody,
 )
 from .pipeline import Pipeline
 from .repository import Repository
@@ -113,6 +114,8 @@ _paused_collector_source_ids: set[str] = set()
 
 
 _CONFIDENCE_RANK = {"unconfirmed": 0, "multiple": 1, "widely_reported": 2}
+
+_VALID_ALERT_TYPES = {"breaking", "digest", "cold_story", "trend", "silence"}
 
 
 async def _post_slack(url: str, text: str, channel: str = "", thread_ts: str = "") -> dict[str, Any]:
@@ -322,7 +325,7 @@ async def _silence_check_loop(repo: Repository) -> None:
                     log.info(
                         "silence_alert for '%s' (avg_daily=%.1f)", entry.name, avg_daily
                     )
-                    silence_url = config.slack_silence_webhook_url or config.slack_webhook_url
+                    silence_url = repo.get_slack_webhook("silence") or config.slack_webhook_url
                     if silence_url:
                         slack_text = (
                             f"*Silence alert — {entry.name}*\n"
@@ -364,7 +367,7 @@ async def _trend_check_loop(repo: Repository) -> None:
                         entity["entity_name"],
                         entity["story_count"],
                     )
-                    trend_url = config.slack_trend_webhook_url or config.slack_webhook_url
+                    trend_url = repo.get_slack_webhook("trend") or config.slack_webhook_url
                     if trend_url:
                         slack_text = (
                             f"*Trending — {entity['entity_name']}* ({entity['entity_type']})\n"
@@ -383,7 +386,7 @@ async def _digest_scheduler_loop(repo: Repository) -> None:
         try:
             settings = repo.get_settings()
             digest_time = settings.digest_slack_time
-            digest_url = config.slack_digest_webhook_url or config.slack_webhook_url
+            digest_url = repo.get_slack_webhook("digest") or config.slack_webhook_url
             if digest_time and digest_url:
                 now_utc = datetime.now(UTC)
                 current_hhmm = now_utc.strftime("%H:%M")
@@ -432,7 +435,7 @@ async def _cold_story_loop(repo: Repository) -> None:
     await asyncio.sleep(60)  # let collectors settle on startup
     while True:
         try:
-            cold_story_url = config.slack_cold_story_webhook_url or config.slack_webhook_url
+            cold_story_url = repo.get_slack_webhook("cold_story") or config.slack_webhook_url
             if cold_story_url:
                 now = datetime.now(UTC)
                 before_12h = (now - timedelta(hours=12)).isoformat()
@@ -477,7 +480,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     async def _broadcast_with_slack(event_type: str, story: Any) -> None:
         await _broadcast(event_type, story)
-        breaking_url = config.slack_breaking_webhook_url or config.slack_webhook_url
+        breaking_url = repo.get_slack_webhook("breaking") or config.slack_webhook_url
         if event_type not in ("story_created", "story_updated") or not breaking_url:
             return
         cfg = repo.get_settings()
@@ -982,31 +985,36 @@ async def admin_status(
 
 
 @app.get("/api/admin/webhooks")
-async def admin_webhooks(_: None = Depends(_require_admin_token)) -> dict[str, bool]:
-    return {
-        "breaking": config.slack_breaking_configured,
-        "digest": config.slack_digest_configured,
-        "cold_story": config.slack_cold_story_configured,
-        "trend": config.slack_trend_configured,
-        "silence": config.slack_silence_configured,
-    }
+async def admin_webhooks(
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, str]:
+    repo = _repo(request)
+    return {t: repo.get_slack_webhook(t) for t in ("breaking", "digest", "cold_story", "trend", "silence")}
+
+
+@app.put("/api/admin/webhooks/{alert_type}")
+async def admin_set_webhook(
+    alert_type: str,
+    body: WebhookUrlBody,
+    request: Request,
+    _: None = Depends(_require_admin_token),
+) -> dict[str, str]:
+    if alert_type not in _VALID_ALERT_TYPES:
+        raise HTTPException(status_code=400, detail=f"Unknown alert type '{alert_type}'")
+    _repo(request).set_slack_webhook(alert_type, body.url)
+    return {"ok": "true"}
 
 
 @app.post("/api/admin/webhooks/test/{alert_type}")
 async def admin_test_webhook(
     alert_type: str,
+    request: Request,
     _: None = Depends(_require_admin_token),
 ) -> dict[str, str]:
-    _alert_urls: dict[str, str] = {
-        "breaking": config.slack_breaking_webhook_url or config.slack_webhook_url,
-        "digest": config.slack_digest_webhook_url or config.slack_webhook_url,
-        "cold_story": config.slack_cold_story_webhook_url or config.slack_webhook_url,
-        "trend": config.slack_trend_webhook_url or config.slack_webhook_url,
-        "silence": config.slack_silence_webhook_url or config.slack_webhook_url,
-    }
-    if alert_type not in _alert_urls:
+    if alert_type not in _VALID_ALERT_TYPES:
         raise HTTPException(status_code=400, detail=f"Unknown alert type '{alert_type}'")
-    url = _alert_urls[alert_type]
+    url = _repo(request).get_slack_webhook(alert_type) or config.slack_webhook_url
     if not url:
         raise HTTPException(
             status_code=400,

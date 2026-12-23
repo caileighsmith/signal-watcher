@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 _conn: sqlite3.Connection | None = None
 
@@ -102,11 +102,22 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         );
 
         CREATE INDEX IF NOT EXISTS idx_story_events_story_id ON story_events(story_id);
+
+        CREATE TABLE IF NOT EXISTS slack_webhooks (
+            alert_type TEXT PRIMARY KEY,
+            url        TEXT NOT NULL DEFAULT ''
+        );
     """)
     # Seed version if table is empty
     cur = conn.execute("SELECT COUNT(*) FROM schema_version")
     if cur.fetchone()[0] == 0:
         conn.execute("INSERT INTO schema_version VALUES (?)", (0,))
+    # Seed slack_webhooks rows for fresh databases
+    for _alert_type in ("breaking", "digest", "cold_story", "trend", "silence"):
+        conn.execute(
+            "INSERT OR IGNORE INTO slack_webhooks (alert_type, url) VALUES (?, '')",
+            (_alert_type,),
+        )
     conn.commit()
 
 
@@ -238,6 +249,22 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 13")
         conn.commit()
         version = 13
+
+    if version < 14:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS slack_webhooks (
+                alert_type TEXT PRIMARY KEY,
+                url        TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        for alert_type in ("breaking", "digest", "cold_story", "trend", "silence"):
+            conn.execute(
+                "INSERT OR IGNORE INTO slack_webhooks (alert_type, url) VALUES (?, '')",
+                (alert_type,),
+            )
+        conn.execute("UPDATE schema_version SET version = 14")
+        conn.commit()
+        version = 14
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
