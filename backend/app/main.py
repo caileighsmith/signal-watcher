@@ -36,6 +36,9 @@ from .collectors.rss_news import SOURCE_DISPLAY, SOURCE_ID, RSSNewsCollector
 from .collectors.sec_edgar import SOURCE_DISPLAY as EDGAR_DISPLAY
 from .collectors.sec_edgar import SOURCE_ID as EDGAR_ID
 from .collectors.sec_edgar import SECEdgarCollector
+from .collectors.wikipedia import SOURCE_DISPLAY as WIKIPEDIA_DISPLAY
+from .collectors.wikipedia import SOURCE_ID as WIKIPEDIA_ID
+from .collectors.wikipedia import WikipediaCollector
 from .config import config
 from .db.init import init_db
 from .demo import FIXTURE_ITEMS, run_demo
@@ -71,6 +74,7 @@ _health_registry: dict[str, SourceHealth] = {
     HN_ID: SourceHealth(source_id=HN_ID, source_name=HN_DISPLAY, poll_interval=300),
     BS_ID: SourceHealth(source_id=BS_ID, source_name=BS_DISPLAY, poll_interval=None),
     MASTODON_ID: SourceHealth(source_id=MASTODON_ID, source_name=MASTODON_DISPLAY, poll_interval=60),
+    WIKIPEDIA_ID: SourceHealth(source_id=WIKIPEDIA_ID, source_name=WIKIPEDIA_DISPLAY, poll_interval=90),
     EDGAR_ID: SourceHealth(source_id=EDGAR_ID, source_name=EDGAR_DISPLAY, poll_interval=600, enabled=False),
 }
 
@@ -181,6 +185,19 @@ async def start_collector(
             name="mastodon_collector",
         )
         log.info("Mastodon collector started, interval=%ds", health.poll_interval)
+        return task
+
+    if source_id == WIKIPEDIA_ID:
+        wikipedia_cfg = settings.sources.get(WIKIPEDIA_ID, {})
+        health = _health_registry[WIKIPEDIA_ID]
+        health.enabled = True
+        health.poll_interval = int(wikipedia_cfg.get("poll_interval", 90))
+        wikipedia_collector = WikipediaCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            wikipedia_collector.run(health.poll_interval),
+            name="wikipedia_collector",
+        )
+        log.info("Wikipedia collector started, interval=%ds", health.poll_interval)
         return task
 
     if source_id == EDGAR_ID:
@@ -325,7 +342,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.pipeline = pipeline
 
     if not config.demo_mode:
-        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, MASTODON_ID, EDGAR_ID):
+        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, MASTODON_ID, WIKIPEDIA_ID, EDGAR_ID):
             src_cfg = settings.sources.get(src_id, {})
             if src_cfg.get("enabled", True):
                 task = await start_collector(src_id, settings, pipeline, repo)
