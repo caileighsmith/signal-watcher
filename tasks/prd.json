@@ -617,9 +617,81 @@
       "notes": "",
       "dependsOn": [],
       "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-032",
+      "title": "Multiple Slack webhook URLs — one per alert type",
+      "description": "As a user, I want each type of Slack alert to have its own webhook URL so I can route breaking news, digests, cold stories, trends and silence alerts to separate channels.",
+      "acceptanceCriteria": [
+        "backend/app/config.py — add five new env vars read from backend/.env: SLACK_BREAKING_WEBHOOK_URL, SLACK_DIGEST_WEBHOOK_URL, SLACK_COLD_STORY_WEBHOOK_URL, SLACK_TREND_WEBHOOK_URL, SLACK_SILENCE_WEBHOOK_URL; each defaults to '' if not set; expose as config.slack_breaking_webhook_url etc.",
+        "The existing SLACK_WEBHOOK_URL env var is kept as a fallback: if a specific URL is not set, fall back to config.slack_webhook_url for that alert type",
+        "backend/app/main.py — update _broadcast_with_slack to use config.slack_breaking_webhook_url (falling back to config.slack_webhook_url)",
+        "backend/app/main.py — update _digest_scheduler_loop to use config.slack_digest_webhook_url (fallback)",
+        "backend/app/main.py — update _cold_story_loop to use config.slack_cold_story_webhook_url (fallback)",
+        "backend/app/main.py — update any trend_alert Slack posting to use config.slack_trend_webhook_url (fallback)",
+        "backend/app/main.py — update any silence_alert Slack posting to use config.slack_silence_webhook_url (fallback)",
+        "config object exposes slack_breaking_configured, slack_digest_configured, slack_cold_story_configured, slack_trend_configured, slack_silence_configured as booleans (True if specific URL or fallback URL is set)",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 32,
+      "passes": true,
+      "notes": "Webhook URLs must never be logged, stored in SQLite, or sent to the frontend — only boolean configured status is exposed.",
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-033",
+      "title": "Admin backend API — auth, status, webhooks, operations",
+      "description": "As an admin, I want a set of backend endpoints that power the admin dashboard: authentication, system health, webhook status, and kill-switch operations.",
+      "acceptanceCriteria": [
+        "backend/app/config.py — add ADMIN_PASSWORD env var (read from backend/.env); if not set, admin endpoints return HTTP 503 'Admin password not configured'",
+        "backend/app/main.py — add POST /api/admin/auth accepting {password: str}; compares against config.admin_password using hmac.compare_digest; returns {ok: true} or HTTP 401; never logs the password",
+        "backend/app/main.py — add GET /api/admin/status (requires x-admin-token header matching config.admin_password) returning: {schema_version, story_count, item_count, items_last_24h, db_size_bytes, uptime_seconds, collector_states: {source_id: running|stopped}}",
+        "backend/app/main.py — add GET /api/admin/webhooks returning per-type boolean configured status: {breaking, digest, cold_story, trend, silence} — never returns URLs",
+        "backend/app/main.py — add POST /api/admin/webhooks/test/{alert_type} (breaking|digest|cold_story|trend|silence) that sends a test message to the corresponding webhook URL; returns HTTP 400 if that URL not configured",
+        "backend/app/main.py — add POST /api/admin/collectors/pause that cancels all running collector tasks (stores them so they can be resumed)",
+        "backend/app/main.py — add POST /api/admin/collectors/resume that restarts all paused collectors",
+        "backend/app/main.py — add POST /api/admin/classifier/clear-all that sets classifier_cache=NULL on all stories in the DB",
+        "All /api/admin/* endpoints (except /api/admin/auth) require x-admin-token header",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 33,
+      "passes": false,
+      "notes": "ADMIN_PASSWORD goes in backend/.env only. x-admin-token is the password itself sent as a header — simple, no JWT needed for a local app.",
+      "dependsOn": [
+        "US-032"
+      ]
+    },
+    {
+      "id": "US-034",
+      "title": "Admin dashboard frontend page",
+      "description": "As an admin, I want a /admin page with a password gate and sections for system health, webhook status, API key status, and kill-switch operations.",
+      "acceptanceCriteria": [
+        "frontend/app/admin/page.tsx — new page; on load checks localStorage for 'sw_admin_token'; if absent shows a password input form that calls POST /api/admin/auth and stores the token in localStorage on success",
+        "Once authenticated, page shows four sections:",
+        "Section 1 — System Health: schema version, story count, items today, DB size, uptime, per-collector running/stopped status (green/red dot); data from GET /api/admin/status",
+        "Section 2 — Slack Webhooks: one row per alert type (Breaking, Digest, Cold Story, Trend, Silence); each row shows configured/not configured and a Test button that calls POST /api/admin/webhooks/test/{type} and shows success/error inline",
+        "Section 3 — API Keys: one row per provider (Gemini, Anthropic, OpenAI); shows configured/not configured from existing GET /api/settings; Gemini row has a Test button that fires the existing AI test endpoint",
+        "Section 4 — Operations: 'Pause all collectors' button (POST /api/admin/collectors/pause), 'Resume all collectors' button (POST /api/admin/collectors/resume), 'Clear all AI classifications' button with confirmation dialog (POST /api/admin/classifier/clear-all)",
+        "All API calls from admin page include x-admin-token header from localStorage",
+        "'Logout' link clears localStorage token and returns to password screen",
+        "frontend/components/Nav.tsx — add Admin link",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 34,
+      "passes": false,
+      "notes": "Admin token stored in localStorage is fine for a local-only app. No sensitive data (keys/URLs) is ever sent to the frontend.",
+      "dependsOn": [
+        "US-033"
+      ]
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-23T16:49:11.110Z"
+    "updatedAt": "2026-12-23T17:00:05.625Z"
   }
 }

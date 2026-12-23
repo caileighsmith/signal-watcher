@@ -315,6 +315,13 @@ async def _silence_check_loop(repo: Repository) -> None:
                     log.info(
                         "silence_alert for '%s' (avg_daily=%.1f)", entry.name, avg_daily
                     )
+                    silence_url = config.slack_silence_webhook_url or config.slack_webhook_url
+                    if silence_url:
+                        slack_text = (
+                            f"*Silence alert — {entry.name}*\n"
+                            f"No stories in last 24 h (avg {round(avg_daily, 1):.1f}/day over last 7 days)"
+                        )
+                        await _fire_and_forget_slack(silence_url, slack_text)
         except Exception as exc:
             log.warning("silence_check error: %s", exc)
         await asyncio.sleep(3600)
@@ -350,6 +357,13 @@ async def _trend_check_loop(repo: Repository) -> None:
                         entity["entity_name"],
                         entity["story_count"],
                     )
+                    trend_url = config.slack_trend_webhook_url or config.slack_webhook_url
+                    if trend_url:
+                        slack_text = (
+                            f"*Trending — {entity['entity_name']}* ({entity['entity_type']})\n"
+                            f"{entity['story_count']} stories in the last 2 hours"
+                        )
+                        await _fire_and_forget_slack(trend_url, slack_text)
         except Exception as exc:
             log.warning("trend_check error: %s", exc)
         await asyncio.sleep(900)  # 15 minutes
@@ -362,7 +376,8 @@ async def _digest_scheduler_loop(repo: Repository) -> None:
         try:
             settings = repo.get_settings()
             digest_time = settings.digest_slack_time
-            if digest_time and config.slack_webhook_url:
+            digest_url = config.slack_digest_webhook_url or config.slack_webhook_url
+            if digest_time and digest_url:
                 now_utc = datetime.now(UTC)
                 current_hhmm = now_utc.strftime("%H:%M")
                 fire_key = f"{now_utc.strftime('%Y-%m-%d')}T{current_hhmm}"
@@ -398,7 +413,7 @@ async def _digest_scheduler_loop(repo: Repository) -> None:
                                 log.warning("digest scheduler topic '%s': %s", entry.name, exc)
                                 summary = "Summary unavailable."
                             text = f"*Daily Digest — {entry.name}*\n{summary}"
-                            await _fire_and_forget_slack(config.slack_webhook_url, text, channel)
+                            await _fire_and_forget_slack(digest_url, text, channel)
                             posted += 1
                         log.info("digest scheduler: posted %d topic(s) to Slack at %s", posted, digest_time)
         except Exception as exc:
@@ -410,7 +425,8 @@ async def _cold_story_loop(repo: Repository) -> None:
     await asyncio.sleep(60)  # let collectors settle on startup
     while True:
         try:
-            if config.slack_webhook_url:
+            cold_story_url = config.slack_cold_story_webhook_url or config.slack_webhook_url
+            if cold_story_url:
                 now = datetime.now(UTC)
                 before_12h = (now - timedelta(hours=12)).isoformat()
                 cold_stories = repo.get_cold_widely_reported_stories(before_12h)
@@ -421,7 +437,7 @@ async def _cold_story_loop(repo: Repository) -> None:
                             f"Story went cold: {story.headline} — "
                             f"no new sources in 12h (had {story.source_count} sources)"
                         )
-                        await _fire_and_forget_slack(config.slack_webhook_url, text)
+                        await _fire_and_forget_slack(cold_story_url, text)
                         log.info(
                             "cold_story_alert: story_id=%d headline='%s' sources=%d",
                             story.id,
@@ -452,7 +468,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     async def _broadcast_with_slack(event_type: str, story: Any) -> None:
         await _broadcast(event_type, story)
-        if event_type not in ("story_created", "story_updated") or not config.slack_webhook_url:
+        breaking_url = config.slack_breaking_webhook_url or config.slack_webhook_url
+        if event_type not in ("story_created", "story_updated") or not breaking_url:
             return
         cfg = repo.get_settings()
         if _CONFIDENCE_RANK.get(story.confidence, 0) < _CONFIDENCE_RANK.get(cfg.webhook_threshold_confidence, 0):
@@ -470,7 +487,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         async def _post_and_store_ts() -> None:
             result = await _fire_and_forget_slack(
-                config.slack_webhook_url, text, slack_channel, existing_ts or ""
+                breaking_url, text, slack_channel, existing_ts or ""
             )
             if not existing_ts:
                 ts = result.get("ts") or result.get("message", {}).get("ts")
