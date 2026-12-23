@@ -44,6 +44,7 @@ from .models import (
     SourceUpdate,
     StoryListResponse,
     StoryWithItems,
+    TrendAlert,
     WatchlistCreate,
     WatchlistEntry,
     WatchlistGenerateRequest,
@@ -72,6 +73,9 @@ _collector_tasks_by_id: dict[str, asyncio.Task[None]] = {}
 
 # In-memory digest cache (no DB) — keyed by "result" and "generated_at"
 _digest_cache: dict[str, Any] = {}
+
+# Tracks when each entity last fired a trend_alert; key = "type:name"
+_trend_fired_at: dict[str, datetime] = {}
 
 
 async def _broadcast(event_type: str, story: Any) -> None:
@@ -211,6 +215,41 @@ async def _silence_check_loop(repo: Repository) -> None:
         await asyncio.sleep(3600)
 
 
+async def _trend_check_loop(repo: Repository) -> None:
+    await asyncio.sleep(10)
+    while True:
+        try:
+            now = datetime.now(UTC)
+            since_2h = (now - timedelta(hours=2)).isoformat()
+            trending = repo.get_trending_entities(since_2h, min_stories=5)
+            # Expire cooldown entries older than 1 hour
+            expired = [k for k, t in _trend_fired_at.items() if now - t >= timedelta(hours=1)]
+            for k in expired:
+                del _trend_fired_at[k]
+            for entity in trending:
+                key = f"{entity['entity_type']}:{entity['entity_name']}"
+                if key not in _trend_fired_at:
+                    _trend_fired_at[key] = now
+                    await _broadcast(
+                        "trend_alert",
+                        TrendAlert(
+                            entity_name=entity["entity_name"],
+                            entity_type=entity["entity_type"],
+                            story_count=entity["story_count"],
+                            story_ids=entity["story_ids"],
+                        ),
+                    )
+                    log.info(
+                        "trend_alert: %s '%s' in %d stories",
+                        entity["entity_type"],
+                        entity["entity_name"],
+                        entity["story_count"],
+                    )
+        except Exception as exc:
+            log.warning("trend_check error: %s", exc)
+        await asyncio.sleep(900)  # 15 minutes
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     conn = init_db(config.db_path)
@@ -245,6 +284,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     silence_task: asyncio.Task[None] = asyncio.create_task(
         _silence_check_loop(repo), name="silence_checker"
     )
+    trend_task: asyncio.Task[None] = asyncio.create_task(
+        _trend_check_loop(repo), name="trend_checker"
+    )
 
     if config.demo_mode:
         log.info("Demo mode active")
@@ -256,7 +298,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         task.cancel()
     prune_task.cancel()
     silence_task.cancel()
-    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, silence_task, return_exceptions=True)
+    trend_task.cancel()
+    await asyncio.gather(*_collector_tasks_by_id.values(), prune_task, silence_task, trend_task, return_exceptions=True)
     _collector_tasks_by_id.clear()
     log.info("Shutdown complete")
 

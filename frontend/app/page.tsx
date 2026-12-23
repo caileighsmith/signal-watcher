@@ -30,6 +30,14 @@ export default function LiveFeedPage() {
     avg_daily: number;
   }
 
+  interface TrendBanner {
+    id: string;
+    entity_name: string;
+    entity_type: string;
+    story_count: number;
+    story_ids: number[];
+  }
+
   const [stories, setStories] = useState<StoryResponse[]>([]);
   const [watchlistEntries, setWatchlistEntries] = useState<WatchlistEntry[]>([]);
   const [watchlistNames, setWatchlistNames] = useState<Record<number, string>>({});
@@ -38,6 +46,7 @@ export default function LiveFeedPage() {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [silenceAlerts, setSilenceAlerts] = useState<SilenceBanner[]>([]);
+  const [trendAlerts, setTrendAlerts] = useState<TrendBanner[]>([]);
 
   const [filterConfidence, setFilterConfidence] = useState(() =>
     typeof window !== "undefined" ? (localStorage.getItem("sw_filter_confidence") ?? "") : ""
@@ -180,6 +189,17 @@ export default function LiveFeedPage() {
       }, 30_000);
     });
 
+    es.addEventListener("trend_alert", (e: MessageEvent) => {
+      const data = JSON.parse(e.data as string) as {
+        entity_name: string;
+        entity_type: string;
+        story_count: number;
+        story_ids: number[];
+      };
+      const alertId = `${data.entity_type}:${data.entity_name}-${Date.now()}`;
+      setTrendAlerts((prev) => [...prev, { ...data, id: alertId }]);
+    });
+
     return () => es.close();
   }, []);
 
@@ -289,6 +309,23 @@ export default function LiveFeedPage() {
           </button>
         )}
       </div>
+
+      {trendAlerts.map((alert) => (
+        <div
+          key={alert.id}
+          className="mb-3 flex items-center justify-between rounded bg-indigo-900/40 px-4 py-2 text-sm text-indigo-300"
+        >
+          <span>
+            Trending: <strong>{alert.entity_name}</strong> mentioned in {alert.story_count} stories in the last 2 hours
+          </span>
+          <button
+            onClick={() => setTrendAlerts((prev) => prev.filter((a) => a.id !== alert.id))}
+            className="ml-4 text-indigo-400 hover:text-indigo-200"
+          >
+            ×
+          </button>
+        </div>
+      ))}
 
       {silenceAlerts.map((alert) => (
         <div

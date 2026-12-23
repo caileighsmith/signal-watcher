@@ -127,6 +127,9 @@ class AppSettings(BaseModel):
     prune_days: int = 14
     contact_email: str = ""
     sources: dict[str, Any] = {}
+    webhook_url: str = ""
+    webhook_threshold_confidence: str = "widely_reported"
+    webhook_threshold_intent: str = "breaking"
 
     @field_validator("mode")
     @classmethod
@@ -177,6 +180,15 @@ class SilenceAlert(BaseModel):
     watchlist_id: int
     watchlist_name: str
     avg_daily: float
+
+
+# ── Trend alert ────────────────────────────────────────────────────────────────
+
+class TrendAlert(BaseModel):
+    entity_name: str
+    entity_type: str
+    story_count: int
+    story_ids: list[int]
 
 
 # ── Digest ─────────────────────────────────────────────────────────────────────

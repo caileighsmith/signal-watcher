@@ -315,14 +315,15 @@
         "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
       ],
       "priority": 16,
-      "passes": false,
+      "passes": true,
       "notes": "Requires US-013 (entity extraction) to be completed first.",
       "dependsOn": [
         "US-013"
-      ]
+      ],
+      "completionNotes": "Completed by agent"
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-23T02:46:18.574Z"
+    "updatedAt": "2026-12-23T03:05:03.238Z"
   }
 }

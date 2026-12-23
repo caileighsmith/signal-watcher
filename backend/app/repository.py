@@ -470,6 +470,33 @@ class Repository:
                 break
         return result
 
+    def get_trending_entities(self, since_iso: str, min_stories: int = 5) -> list[dict]:
+        rows = self.db.execute(
+            """
+            SELECT se.name, se.type,
+                   COUNT(DISTINCT se.story_id) AS story_count,
+                   GROUP_CONCAT(DISTINCT se.story_id) AS story_ids_str
+            FROM story_entities se
+            JOIN stories s ON s.id = se.story_id
+            WHERE se.type IN ('person', 'org')
+              AND s.updated_at >= ?
+            GROUP BY se.name, se.type
+            HAVING COUNT(DISTINCT se.story_id) >= ?
+            ORDER BY story_count DESC
+            """,
+            (since_iso, min_stories),
+        ).fetchall()
+        result = []
+        for row in rows:
+            story_ids = [int(x) for x in row["story_ids_str"].split(",")]
+            result.append({
+                "entity_name": row["name"],
+                "entity_type": row["type"],
+                "story_count": row["story_count"],
+                "story_ids": story_ids,
+            })
+        return result
+
     def get_story_count_since(self, watchlist_id: int, since_iso: str) -> int:
         rows = self.db.execute(
             "SELECT matched_watchlist_ids FROM stories WHERE updated_at >= ?",
