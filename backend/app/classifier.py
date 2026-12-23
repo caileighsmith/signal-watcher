@@ -225,3 +225,30 @@ def parse_generate_response(raw: str) -> dict[str, Any]:
         "must_include": [str(k) for k in data.get("must_include", [])],
         "exclude": [str(k) for k in data.get("exclude", [])],
     }
+
+
+# ── Digest ─────────────────────────────────────────────────────────────────────
+
+DIGEST_PROMPT = """\
+You are a news monitoring assistant. Summarize the following top stories for the topic "{topic}".
+
+Stories (highest source count first):
+{stories}
+
+Write a concise 2-3 sentence summary covering the main developments for this topic in the last 24 hours.
+Focus on the facts. Be direct and informative.
+
+Respond with ONLY valid JSON in this exact shape:
+{{
+  "summary": "2-3 sentence summary here"
+}}
+
+Never include anything outside the JSON object.
+"""
+
+
+def parse_digest_response(raw: str) -> str:
+    """Parse AI-generated digest summary from JSON response."""
+    raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    data = json.loads(raw)
+    return str(data.get("summary", ""))

@@ -456,6 +456,20 @@ class Repository:
         )
         self.db.commit()
 
+    def get_top_stories_for_watchlist(self, watchlist_id: int, since_iso: str, limit: int = 5) -> list[StoryResponse]:
+        rows = self.db.execute(
+            "SELECT * FROM stories WHERE updated_at >= ? ORDER BY source_count DESC",
+            (since_iso,),
+        ).fetchall()
+        result = []
+        for row in rows:
+            story_wl: list[int] = json.loads(row["matched_watchlist_ids"])
+            if watchlist_id in story_wl:
+                result.append(_row_to_story(row, self.db))
+            if len(result) >= limit:
+                break
+        return result
+
     def get_story_count_since(self, watchlist_id: int, since_iso: str) -> int:
         rows = self.db.execute(
             "SELECT matched_watchlist_ids FROM stories WHERE updated_at >= ?",

@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  DigestResponse,
   SourceHealth,
   StoryListResponse,
   StoryWithItems,
@@ -68,6 +69,9 @@ export const api = {
   settings: {
     get: () => get<AppSettings>("/api/settings"),
     update: (body: AppSettings) => put<AppSettings>("/api/settings", body),
+  },
+  digest: {
+    generate: () => get<DigestResponse>("/api/digest"),
   },
   streamUrl: () => `${BASE}/api/stream`,
 };

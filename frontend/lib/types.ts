@@ -106,3 +106,14 @@ export interface WatchlistGenerateResponse {
   must_include: string[];
   exclude: string[];
 }
+
+export interface DigestTopicResult {
+  topic: string;
+  summary: string;
+  story_count: number;
+}
+
+export interface DigestResponse {
+  topics: DigestTopicResult[];
+  generated_at: string;
+}

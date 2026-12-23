@@ -177,3 +177,16 @@ class SilenceAlert(BaseModel):
     watchlist_id: int
     watchlist_name: str
     avg_daily: float
+
+
+# ── Digest ─────────────────────────────────────────────────────────────────────
+
+class DigestTopicResult(BaseModel):
+    topic: str
+    summary: str
+    story_count: int
+
+
+class DigestResponse(BaseModel):
+    topics: list[DigestTopicResult]
+    generated_at: str

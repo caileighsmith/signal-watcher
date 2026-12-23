@@ -11,7 +11,13 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sse_starlette.sse import EventSourceResponse
 
-from .classifier import GENERATE_PROMPT, get_provider, parse_generate_response
+from .classifier import (
+    DIGEST_PROMPT,
+    GENERATE_PROMPT,
+    get_provider,
+    parse_digest_response,
+    parse_generate_response,
+)
 from .collectors.base import SourceHealth
 from .collectors.bluesky import SOURCE_DISPLAY as BS_DISPLAY
 from .collectors.bluesky import SOURCE_ID as BS_ID
@@ -32,6 +38,8 @@ from .demo import FIXTURE_ITEMS, run_demo
 from .models import (
     AppSettings,
     DemoInjectRequest,
+    DigestResponse,
+    DigestTopicResult,
     SilenceAlert,
     SourceUpdate,
     StoryListResponse,
@@ -61,6 +69,9 @@ _health_registry: dict[str, SourceHealth] = {
 }
 
 _collector_tasks_by_id: dict[str, asyncio.Task[None]] = {}
+
+# In-memory digest cache (no DB) — keyed by "result" and "generated_at"
+_digest_cache: dict[str, Any] = {}
 
 
 async def _broadcast(event_type: str, story: Any) -> None:
@@ -367,6 +378,57 @@ async def get_story(request: Request, story_id: int) -> StoryWithItems:
     if story is None:
         raise HTTPException(status_code=404, detail="Story not found")
     return story
+
+
+# ── Digest ─────────────────────────────────────────────────────────────────────
+
+@app.get("/api/digest", response_model=DigestResponse)
+async def get_digest(request: Request) -> DigestResponse:
+    cached: DigestResponse | None = _digest_cache.get("result")
+    if cached is not None:
+        cached_at = datetime.fromisoformat(cached.generated_at)
+        if datetime.now(UTC) - cached_at < timedelta(hours=1):
+            return cached
+
+    settings = _repo(request).get_settings()
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if provider is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"No API key configured for provider '{settings.ai_provider}'. Add it to backend/.env.",
+        )
+
+    repo = _repo(request)
+    entries = repo.get_watchlist_enabled()
+    since_24h = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
+
+    topics: list[DigestTopicResult] = []
+    for entry in entries:
+        stories = repo.get_top_stories_for_watchlist(entry.id, since_24h, limit=5)
+        if not stories:
+            continue
+        story_lines = "\n".join(
+            f"- {s.headline} ({s.confidence}, {s.source_count} source(s))"
+            for s in stories
+        )
+        prompt = DIGEST_PROMPT.format(topic=entry.name, stories=story_lines)
+        try:
+            raw = await provider.complete(prompt)
+            summary = parse_digest_response(raw)
+        except Exception as exc:
+            log.warning("digest error for topic '%s': %s", entry.name, exc)
+            summary = "Summary unavailable."
+        topics.append(DigestTopicResult(topic=entry.name, summary=summary, story_count=len(stories)))
+
+    result = DigestResponse(topics=topics, generated_at=datetime.now(UTC).isoformat())
+    _digest_cache["result"] = result
+    return result
 
 
 # ── SSE stream ─────────────────────────────────────────────────────────────────
