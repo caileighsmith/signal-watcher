@@ -7,211 +7,200 @@ interface WatchlistEntry {
   name: string;
 }
 
-interface SitrepResponse {
-  situation: string;
-  key_developments: string[];
-  key_entities: string[];
-  confidence_assessment: string;
-  gaps: string;
-  recommended_focus: string;
-  story_count: number;
+interface SitrepReport {
+  id: number;
   generated_at: string;
+  topic: string | null;
+  content: string;
+  story_count: number;
 }
 
-function formatTs(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+const plane: React.CSSProperties = {
+  background: "var(--plane)",
+  borderRadius: "var(--r-plane)",
+  boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
+};
+
+function timeAgo(iso: string): string {
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
 }
 
 export default function SitrepPage() {
-  const [days, setDays] = useState(7);
-  const [watchlistId, setWatchlistId] = useState<string>("");
-  const [watchlists, setWatchlists] = useState<WatchlistEntry[]>([]);
-  const [result, setResult] = useState<SitrepResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { aiEnabled } = useAI();
+  const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
+  const [reports, setReports] = useState<SitrepReport[]>([]);
+  const [selectedTopic, setSelectedTopic] = useState<string>("");
+  const [selectedReport, setSelectedReport] = useState<SitrepReport | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/watchlist")
-      .then((r) => r.json())
-      .then((data: WatchlistEntry[]) => setWatchlists(data))
-      .catch(() => {});
+    fetch("/api/watchlist").then((r) => r.json()).then((d: WatchlistEntry[]) => setWatchlist(d)).catch(() => {});
+    fetch("/api/intel/sitrep").then((r) => r.json()).then((d: SitrepReport[]) => setReports(d)).catch(() => {});
   }, []);
 
   async function generate() {
-    setLoading(true);
+    if (!aiEnabled) return;
+    setGenerating(true);
     setError(null);
-    setResult(null);
     try {
-      const res = await fetch("/api/intel/sitrep", {
+      const body: { topic?: string } = {};
+      if (selectedTopic) body.topic = selectedTopic;
+      const r = await fetch("/api/intel/sitrep", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          days,
-          watchlist_id: watchlistId ? Number(watchlistId) : null,
-        }),
+        body: JSON.stringify(body),
       });
-      if (!res.ok) {
-        const err = await res.json() as { detail?: string };
-        setError(err.detail ?? "Generation failed.");
-        return;
+      if (!r.ok) {
+        const d = await r.json() as { detail?: string };
+        throw new Error(d.detail ?? "Unknown error");
       }
-      const data = await res.json() as SitrepResponse;
-      setResult(data);
-    } catch {
-      setError("Network error — is the backend running?");
+      const report = await r.json() as SitrepReport;
+      setReports((prev) => [report, ...prev]);
+      setSelectedReport(report);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      setGenerating(false);
     }
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8">
-      <div className="mb-6">
-        <h1 className="text-lg font-semibold text-zinc-100">Situation Report</h1>
-        <p className="mt-1 text-sm text-zinc-500">
-          On-demand AI sitrep — summarises collected intelligence into a structured brief.
-        </p>
-      </div>
+    <div style={{ maxWidth: 1280, margin: "0 auto" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
+        {/* Write new report aside */}
+        <aside style={{ flex: "1 1 300px", minWidth: 0 }}>
+          <div style={{ ...plane, padding: 20 }}>
+            <h2 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 16px" }}>Write a new report</h2>
 
-      {/* Controls */}
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-        <div className="flex flex-col gap-1">
-          <label className="text-xs text-zinc-500">Time window</label>
-          <select
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-            className="rounded bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-amber-500/50"
-          >
-            {[1, 3, 7, 14, 30].map((d) => (
-              <option key={d} value={d}>Last {d} day{d !== 1 ? "s" : ""}</option>
-            ))}
-          </select>
-        </div>
+            {!aiEnabled ? (
+              <div style={{ fontSize: 14, color: "var(--ink-muted)", lineHeight: 1.6 }}>
+                Enable AI mode (toggle in nav) to generate situation reports.
+              </div>
+            ) : (
+              <>
+                <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>
+                  Topic (optional)
+                </label>
+                <select
+                  value={selectedTopic}
+                  onChange={(e) => setSelectedTopic(e.target.value)}
+                  className="field"
+                  style={{ marginBottom: 14 }}
+                >
+                  <option value="">All topics</option>
+                  {watchlist.map((w) => (
+                    <option key={w.id} value={w.name}>{w.name}</option>
+                  ))}
+                </select>
 
-        <div className="flex flex-col gap-1">
-          <label className="text-xs text-zinc-500">Topic (optional)</label>
-          <select
-            value={watchlistId}
-            onChange={(e) => setWatchlistId(e.target.value)}
-            className="rounded bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-amber-500/50"
-          >
-            <option value="">All topics</option>
-            {watchlists.map((w) => (
-              <option key={w.id} value={String(w.id)}>{w.name}</option>
-            ))}
-          </select>
-        </div>
+                {error && (
+                  <div style={{ fontSize: 13, color: "var(--danger-text)", marginBottom: 10, padding: "8px 12px", background: "rgba(201,52,67,0.1)", borderRadius: "var(--r-plane)" }}>
+                    {error}
+                  </div>
+                )}
 
-        <button
-          onClick={void generate}
-          disabled={loading || !aiEnabled}
-          className="rounded bg-amber-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          title={!aiEnabled ? "Enable AI in the nav to use this feature" : undefined}
-        >
-          {loading ? "Generating…" : "Generate sitrep"}
-        </button>
-        {!aiEnabled && (
-          <span className="text-xs text-zinc-500">AI is off — toggle in nav to enable</span>
-        )}
-      </div>
+                <button
+                  onClick={() => void generate()}
+                  disabled={generating}
+                  className="btn-accent"
+                  style={{ width: "100%", height: 40 }}
+                >
+                  {generating ? "Generating…" : "Generate sitrep"}
+                </button>
 
-      {error && (
-        <div className="mt-4 rounded border border-red-900/50 bg-red-950/30 px-4 py-3 text-sm text-red-400">
-          {error}
-        </div>
-      )}
+                <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "10px 0 0", lineHeight: 1.5 }}>
+                  Generates a structured situation report from stories collected in the last 24 hours.
+                </p>
+              </>
+            )}
 
-      {loading && (
-        <div className="mt-8 flex items-center gap-3 text-sm text-zinc-400">
-          <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-zinc-600 border-t-amber-500" />
-          Analysing {days}d of intelligence…
-        </div>
-      )}
-
-      {result && (
-        <div className="mt-6 space-y-5">
-          <div className="flex items-center justify-between text-xs text-zinc-500">
-            <span>Generated {formatTs(result.generated_at)}</span>
-            <span>{result.story_count} stories analysed</span>
-          </div>
-
-          {/* Situation overview */}
-          <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-              Situation
-            </h2>
-            <p className="text-sm leading-relaxed text-zinc-200">{result.situation}</p>
-          </section>
-
-          {/* Key developments */}
-          {result.key_developments.length > 0 && (
-            <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-              <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                Key Developments
-              </h2>
-              <ul className="space-y-2">
-                {result.key_developments.map((d, i) => (
-                  <li key={i} className="flex items-start gap-2 text-sm text-zinc-300">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                    {d}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {/* Key entities */}
-          {result.key_entities.length > 0 && (
-            <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-              <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                Key Entities
-              </h2>
-              <div className="flex flex-wrap gap-2">
-                {result.key_entities.map((e, i) => (
-                  <span
-                    key={i}
-                    className="rounded-full bg-zinc-800 px-3 py-0.5 text-xs text-zinc-300"
+            {reports.length > 0 && (
+              <div style={{ marginTop: 20, paddingTop: 20, borderTop: "1px solid var(--line)" }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-muted)", textTransform: "uppercase" as const, letterSpacing: "0.08em", marginBottom: 10 }}>
+                  Past reports
+                </div>
+                {reports.slice(0, 10).map((r) => (
+                  <div
+                    key={r.id}
+                    onClick={() => setSelectedReport(selectedReport?.id === r.id ? null : r)}
+                    style={{
+                      padding: "8px 10px",
+                      borderRadius: "var(--r-plane)",
+                      cursor: "pointer",
+                      marginBottom: 4,
+                      background: selectedReport?.id === r.id ? "var(--plane-raised)" : "transparent",
+                      border: selectedReport?.id === r.id ? "1px solid var(--line)" : "1px solid transparent",
+                    }}
                   >
-                    {e}
-                  </span>
+                    <div style={{ fontSize: 13, fontWeight: 500 }}>{r.topic ?? "All topics"}</div>
+                    <div style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 2 }}>
+                      {timeAgo(r.generated_at)} · {r.story_count} stories
+                    </div>
+                  </div>
                 ))}
               </div>
-            </section>
-          )}
-
-          {/* Assessment grid */}
-          <div className="grid gap-4 sm:grid-cols-3">
-            {result.confidence_assessment && (
-              <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-                <h2 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                  Source confidence
-                </h2>
-                <p className="text-xs leading-relaxed text-zinc-400">{result.confidence_assessment}</p>
-              </section>
-            )}
-            {result.gaps && (
-              <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-                <h2 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                  Intelligence gaps
-                </h2>
-                <p className="text-xs leading-relaxed text-zinc-400">{result.gaps}</p>
-              </section>
-            )}
-            {result.recommended_focus && (
-              <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 border-amber-900/40 bg-amber-950/20">
-                <h2 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-amber-600">
-                  Recommended focus
-                </h2>
-                <p className="text-xs leading-relaxed text-zinc-300">{result.recommended_focus}</p>
-              </section>
             )}
           </div>
-        </div>
-      )}
+        </aside>
+
+        {/* Report display */}
+        <section style={{ flex: "999 1 600px", minWidth: 0 }}>
+          {!selectedReport && !generating && (
+            <div style={{ ...plane, padding: "60px 32px", textAlign: "center", color: "var(--ink-muted)" }}>
+              {reports.length === 0
+                ? "No reports yet. Generate your first sitrep using the panel on the left."
+                : "Select a report from the list to view it."}
+            </div>
+          )}
+
+          {generating && (
+            <div style={{ ...plane, padding: 32 }}>
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} style={{
+                  height: 20, borderRadius: 4, background: "var(--plane-raised)",
+                  marginBottom: 10, width: `${60 + (i % 3) * 15}%`, opacity: 0.6,
+                }} />
+              ))}
+            </div>
+          )}
+
+          {selectedReport && !generating && (
+            <div style={{ ...plane, padding: 28 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20, flexWrap: "wrap", gap: 8 }}>
+                <div>
+                  <h1 style={{ fontSize: 20, fontWeight: 600, margin: "0 0 4px" }}>
+                    {selectedReport.topic ? `Sitrep: ${selectedReport.topic}` : "Situation Report — All Topics"}
+                  </h1>
+                  <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: 0 }}>
+                    Generated {timeAgo(selectedReport.generated_at)} · based on {selectedReport.story_count} stories
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    void navigator.clipboard.writeText(selectedReport.content);
+                  }}
+                  className="btn-ghost"
+                  style={{ height: 32, padding: "0 14px", fontSize: 13 }}
+                >
+                  Copy text
+                </button>
+              </div>
+              <div style={{ fontSize: 14, lineHeight: 1.75, color: "var(--ink)", whiteSpace: "pre-wrap" }}>
+                {selectedReport.content}
+              </div>
+              <p style={{ fontSize: 11, color: "var(--ink-muted)", margin: "20px 0 0", paddingTop: 16, borderTop: "1px solid var(--line)" }}>
+                AI-generated summary. Verify facts with primary sources before acting on this content.
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

@@ -7,11 +7,10 @@ interface GraphNode {
   label: string;
   type: string;
   story_count: number;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  pinned?: boolean;
+  x?: number;
+  y?: number;
+  vx?: number;
+  vy?: number;
 }
 
 interface GraphEdge {
@@ -20,501 +19,254 @@ interface GraphEdge {
   weight: number;
 }
 
-interface WatchlistEntry { id: number; name: string }
+interface GraphData {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
 
-const NODE_COLORS: Record<string, string> = {
-  person: "#60a5fa",
-  org: "#34d399",
-  place: "#fbbf24",
+const plane: React.CSSProperties = {
+  background: "var(--plane)",
+  borderRadius: "var(--r-plane)",
+  boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
 };
 
-const W = 920;
-const H = 600;
+const ENTITY_COLORS: Record<string, string> = {
+  person: "#9dc0ff",
+  org: "#a5c5c9",
+  place: "#b8a4d4",
+  default: "#7a838b",
+};
 
-function forceStep(nodes: GraphNode[], edges: GraphEdge[], alpha: number): void {
-  const cx = W / 2, cy = H / 2;
-  const REPEL = 4500, SPRING = 0.05, GRAVITY = 0.012, DAMP = 0.78;
-  const edgeMap = new Map<string, GraphNode>();
-  for (const n of nodes) edgeMap.set(n.id, n);
-
-  for (let i = 0; i < nodes.length; i++) {
-    for (let j = i + 1; j < nodes.length; j++) {
-      const a = nodes[i], b = nodes[j];
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const dist2 = Math.max(dx * dx + dy * dy, 1);
-      const dist = Math.sqrt(dist2);
-      const f = (REPEL * alpha) / dist2;
-      const fx = (f * dx) / dist, fy = (f * dy) / dist;
-      if (!a.pinned) { a.vx -= fx; a.vy -= fy; }
-      if (!b.pinned) { b.vx += fx; b.vy += fy; }
-    }
-  }
-
-  for (const e of edges) {
-    const s = edgeMap.get(e.source), t = edgeMap.get(e.target);
-    if (!s || !t) continue;
-    const dx = t.x - s.x, dy = t.y - s.y;
-    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-    const ideal = 90 + 160 / (e.weight + 1);
-    const f = SPRING * (dist - ideal) * e.weight * alpha;
-    const fx = (f * dx) / dist, fy = (f * dy) / dist;
-    if (!s.pinned) { s.vx += fx; s.vy += fy; }
-    if (!t.pinned) { t.vx -= fx; t.vy -= fy; }
-  }
-
-  for (const n of nodes) {
-    if (n.pinned) { n.vx = 0; n.vy = 0; continue; }
-    n.vx += (cx - n.x) * GRAVITY * alpha;
-    n.vy += (cy - n.y) * GRAVITY * alpha;
-    n.x += n.vx; n.y += n.vy;
-    n.vx *= DAMP; n.vy *= DAMP;
-  }
+function entityColor(type: string) {
+  return ENTITY_COLORS[type] ?? ENTITY_COLORS.default;
 }
 
 export default function GraphPage() {
   const router = useRouter();
   const svgRef = useRef<SVGSVGElement>(null);
-
-  const [days, setDays] = useState(7);
-  const [minCooccur, setMinCooccur] = useState(2);
-  const [watchlistId, setWatchlistId] = useState("");
-  const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [shownTypes, setShownTypes] = useState(new Set(["person", "org", "place"]));
-
-  const nodesRef = useRef<GraphNode[]>([]);
-  const edgesRef = useRef<GraphEdge[]>([]);
-  const alphaRef = useRef(0);
-  const rafRef = useRef<number | undefined>(undefined);
-  const [, forceUpdate] = useState(0);
-
-  const [vp, setVp] = useState({ x: 0, y: 0, scale: 1 });
-  const vpRef = useRef({ x: 0, y: 0, scale: 1 });
-  useEffect(() => { vpRef.current = vp; }, [vp]);
-
-  const dragRef = useRef<{ id: string; mx: number; my: number; nx: number; ny: number } | null>(null);
-  const panRef = useRef<{ mx: number; my: number; vx: number; vy: number } | null>(null);
-  const interactingRef = useRef(false);
-
-  const [hovered, setHovered] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [mouse, setMouse] = useState({ x: 0, y: 0 });
-
-  useEffect(() => {
-    fetch("/api/watchlist").then(r => r.json()).then(setWatchlist).catch(() => {});
-  }, []);
-
-  const startLoop = useCallback(() => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    function loop() {
-      if (alphaRef.current < 0.004) { forceUpdate(t => t + 1); return; }
-      const steps = alphaRef.current > 0.5 ? 6 : alphaRef.current > 0.15 ? 3 : 1;
-      for (let i = 0; i < steps; i++) forceStep(nodesRef.current, edgesRef.current, alphaRef.current);
-      alphaRef.current *= 0.96;
-      forceUpdate(t => t + 1);
-      rafRef.current = requestAnimationFrame(loop);
-    }
-    rafRef.current = requestAnimationFrame(loop);
-  }, []);
+  const [graph, setGraph] = useState<GraphData | null>(null);
+  const [nodes, setNodes] = useState<GraphNode[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<GraphNode | null>(null);
+  const [filterType, setFilterType] = useState("all");
+  const [minStories, setMinStories] = useState(1);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const W = 760;
+  const H = 520;
 
   useEffect(() => {
     setLoading(true);
-    const params = new URLSearchParams({ days: String(days), min_cooccur: String(minCooccur) });
-    if (watchlistId) params.set("watchlist_id", watchlistId);
-    fetch(`/api/intel/entity-graph?${params}`)
-      .then(r => r.json())
-      .then((raw: { nodes: Omit<GraphNode, "x"|"y"|"vx"|"vy">[], edges: GraphEdge[] }) => {
-        const nodes: GraphNode[] = raw.nodes.map((n, i) => {
-          const angle = (2 * Math.PI * i) / (raw.nodes.length || 1);
-          const r = Math.min(W, H) * 0.32;
-          return { ...n, x: W / 2 + r * Math.cos(angle), y: H / 2 + r * Math.sin(angle), vx: 0, vy: 0 };
-        });
-        nodesRef.current = nodes;
-        edgesRef.current = raw.edges;
-        alphaRef.current = 1;
-        setSelected(null);
-        setVp({ x: 0, y: 0, scale: 1 });
-        startLoop();
+    fetch("/api/intel/graph")
+      .then((r) => r.json())
+      .then((d: GraphData) => {
+        setGraph(d);
+        const placed = d.nodes.map((n) => ({
+          ...n,
+          x: n.x ?? Math.random() * (W - 60) + 30,
+          y: n.y ?? Math.random() * (H - 60) + 30,
+          vx: 0,
+          vy: 0,
+        }));
+        setNodes(placed);
+        setLoading(false);
       })
-      .catch(() => { nodesRef.current = []; edgesRef.current = []; forceUpdate(t => t + 1); })
-      .finally(() => setLoading(false));
-    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
-  }, [days, minCooccur, watchlistId, startLoop]);
+      .catch(() => setLoading(false));
+  }, []);
 
-  function toSvg(e: { clientX: number; clientY: number }) {
+  const filteredNodes = nodes.filter((n) => {
+    if (filterType !== "all" && n.type !== filterType) return false;
+    if (n.story_count < minStories) return false;
+    return true;
+  });
+  const filteredIds = new Set(filteredNodes.map((n) => n.id));
+  const filteredEdges = (graph?.edges ?? []).filter((e) => filteredIds.has(e.source) && filteredIds.has(e.target));
+
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+  function getSvgCoords(e: React.MouseEvent<SVGSVGElement>): { x: number; y: number } {
     const rect = svgRef.current!.getBoundingClientRect();
-    return { sx: (e.clientX - rect.left) * (W / rect.width), sy: (e.clientY - rect.top) * (H / rect.height) };
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
-  function handleWheel(e: React.WheelEvent) {
-    e.preventDefault();
-    const factor = e.deltaY > 0 ? 0.88 : 1.14;
-    const { sx, sy } = toSvg(e);
-    setVp(prev => {
-      const newScale = Math.min(Math.max(prev.scale * factor, 0.25), 5);
-      return { scale: newScale, x: sx - (sx - prev.x) * (newScale / prev.scale), y: sy - (sy - prev.y) * (newScale / prev.scale) };
-    });
-  }
-
-  function handleSvgMouseDown(e: React.MouseEvent) {
-    if ((e.target as Element).closest("[data-node]")) return;
-    panRef.current = { mx: e.clientX, my: e.clientY, vx: vpRef.current.x, vy: vpRef.current.y };
-    interactingRef.current = true;
-  }
-
-  function handleNodeMouseDown(e: React.MouseEvent, id: string) {
+  function onNodeMouseDown(e: React.MouseEvent<SVGGElement>, id: string) {
     e.stopPropagation();
-    const node = nodesRef.current.find(n => n.id === id);
+    const node = nodes.find((n) => n.id === id);
     if (!node) return;
-    dragRef.current = { id, mx: e.clientX, my: e.clientY, nx: node.x, ny: node.y };
-    node.pinned = true;
-    interactingRef.current = true;
-    if (alphaRef.current < 0.1) { alphaRef.current = 0.25; startLoop(); }
+    const { x, y } = getSvgCoords(e as unknown as React.MouseEvent<SVGSVGElement>);
+    setDragging(id);
+    setOffset({ x: x - (node.x ?? 0), y: y - (node.y ?? 0) });
   }
 
-  function handleMouseMove(e: React.MouseEvent) {
-    const { sx, sy } = toSvg(e);
-    setMouse({ x: sx, y: sy });
-
-    if (dragRef.current) {
-      const { id, mx, my, nx, ny } = dragRef.current;
-      const rect = svgRef.current!.getBoundingClientRect();
-      const scl = vpRef.current.scale;
-      const dx = (e.clientX - mx) * (W / rect.width) / scl;
-      const dy = (e.clientY - my) * (H / rect.height) / scl;
-      const node = nodesRef.current.find(n => n.id === id);
-      if (node) { node.x = nx + dx; node.y = ny + dy; }
-      forceUpdate(t => t + 1);
-    } else if (panRef.current) {
-      const { mx, my, vx, vy } = panRef.current;
-      const rect = svgRef.current!.getBoundingClientRect();
-      const nx = vx + (e.clientX - mx) * (W / rect.width);
-      const ny = vy + (e.clientY - my) * (H / rect.height);
-      setVp(prev => ({ ...prev, x: nx, y: ny }));
-    }
+  function onMouseMove(e: React.MouseEvent<SVGSVGElement>) {
+    if (!dragging) return;
+    const { x, y } = getSvgCoords(e);
+    setNodes((prev) => prev.map((n) => n.id === dragging ? { ...n, x: x - offset.x, y: y - offset.y } : n));
   }
 
-  function handleMouseUp() {
-    if (dragRef.current) {
-      const node = nodesRef.current.find(n => n.id === dragRef.current!.id);
-      if (node) node.pinned = false;
-      dragRef.current = null;
-    }
-    panRef.current = null;
-    interactingRef.current = false;
+  function onMouseUp() {
+    setDragging(null);
   }
 
-  function handleNodeClick(e: React.MouseEvent, id: string) {
-    e.stopPropagation();
-    setSelected(prev => (prev === id ? null : id));
-  }
-
-  function handleNodeDblClick(e: React.MouseEvent, id: string) {
-    e.stopPropagation();
-    router.push(`/intel/entity/${encodeURIComponent(id)}`);
-  }
-
-  const nodes = nodesRef.current;
-  const edges = edgesRef.current;
-  const nodeMap = new Map(nodes.map(n => [n.id, n]));
-
-  const visibleNodes = nodes.filter(n => shownTypes.has(n.type));
-  const visibleIds = new Set(visibleNodes.map(n => n.id));
-  const visibleEdges = edges.filter(e => visibleIds.has(e.source) && visibleIds.has(e.target));
-
-  const selectedNeighbours = selected
-    ? new Set(visibleEdges.filter(e => e.source === selected || e.target === selected).flatMap(e => [e.source, e.target]))
-    : null;
-
-  const nodeR = (n: GraphNode) => Math.max(5, Math.min(24, 4 + n.story_count * 1.6));
-  const selectedNode = selected ? nodeMap.get(selected) ?? null : null;
-  const hoveredNode = hovered ? nodeMap.get(hovered) ?? null : null;
-
-  const cursorStyle = dragRef.current || panRef.current ? "grabbing" : "grab";
-
-  const tooltipFlip = mouse.x + 200 > W * 0.85;
-
-  function toggleType(type: string) {
-    setShownTypes(prev => { const n = new Set(prev); n.has(type) ? n.delete(type) : n.add(type); return n; });
-  }
+  const entityTypes = Array.from(new Set((graph?.nodes ?? []).map((n) => n.type)));
+  const maxCount = Math.max(1, ...filteredNodes.map((n) => n.story_count));
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8">
-      {/* Header */}
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold text-zinc-100">Entity Graph</h1>
-        <span className="text-xs text-zinc-500">co-occurrence network</span>
-        <div className="ml-auto flex flex-wrap items-center gap-2 text-sm">
-          {/* Type toggles */}
-          <div className="flex gap-1">
-            {Object.entries(NODE_COLORS).map(([type, color]) => {
-              const on = shownTypes.has(type);
-              return (
-                <button
-                  key={type}
-                  onClick={() => toggleType(type)}
-                  className="flex items-center gap-1 rounded px-2 py-1 text-xs transition-all"
-                  style={{
-                    background: on ? color + "20" : "transparent",
-                    color: on ? color : "#52525b",
-                    border: `1px solid ${on ? color + "50" : "#3f3f46"}`,
-                  }}
-                >
-                  <span className="inline-block h-2 w-2 rounded-full" style={{ background: on ? color : "#52525b" }} />
-                  {type}
-                </button>
-              );
-            })}
-          </div>
-
-          <label className="flex items-center gap-1.5 text-zinc-400">
-            Window
-            <select value={days} onChange={e => setDays(Number(e.target.value))} className="rounded bg-zinc-800 px-2 py-1 text-zinc-200 outline-none focus:ring-1 focus:ring-amber-500/50">
-              {[1, 3, 7, 14, 30].map(d => <option key={d} value={d}>{d}d</option>)}
-            </select>
-          </label>
-          <label className="flex items-center gap-1.5 text-zinc-400">
-            Min links
-            <select value={minCooccur} onChange={e => setMinCooccur(Number(e.target.value))} className="rounded bg-zinc-800 px-2 py-1 text-zinc-200 outline-none focus:ring-1 focus:ring-amber-500/50">
-              {[1, 2, 3, 5].map(v => <option key={v} value={v}>{v}</option>)}
-            </select>
-          </label>
-          {watchlist.length > 0 && (
-            <select value={watchlistId} onChange={e => setWatchlistId(e.target.value)} className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-amber-500/50">
-              <option value="">All topics</option>
-              {watchlist.map(w => <option key={w.id} value={String(w.id)}>{w.name}</option>)}
-            </select>
-          )}
-          <button onClick={() => setVp({ x: 0, y: 0, scale: 1 })} className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors" title="Reset zoom/pan">
-            ⟲ reset
-          </button>
-        </div>
-      </div>
-
-      {/* Canvas */}
-      <div
-        className="relative overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 select-none"
-        style={{ cursor: cursorStyle }}
-      >
-        {loading && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-zinc-950/80">
-            <span className="text-sm text-zinc-400">computing layout…</span>
-          </div>
-        )}
-        {!loading && visibleNodes.length === 0 && (
-          <div className="flex h-56 items-center justify-center text-sm text-zinc-500">
-            No co-occurring entities found. Try a wider time range or lower min-links.
-          </div>
-        )}
-
-        <svg
-          ref={svgRef}
-          viewBox={`0 0 ${W} ${H}`}
-          width="100%"
-          style={{ height: H, display: "block" }}
-          onWheel={handleWheel}
-          onMouseDown={handleSvgMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
-          onClick={() => setSelected(null)}
-        >
-          <g transform={`translate(${vp.x},${vp.y}) scale(${vp.scale})`}>
-            {/* edges */}
-            {visibleEdges.map((e, i) => {
-              const s = nodeMap.get(e.source), t = nodeMap.get(e.target);
-              if (!s || !t) return null;
-              const lit = !selected && !hovered
-                || e.source === selected || e.target === selected
-                || e.source === hovered || e.target === hovered;
-              return (
-                <line
-                  key={i}
-                  x1={s.x} y1={s.y} x2={t.x} y2={t.y}
-                  stroke={lit ? "#52525b" : "#27272a"}
-                  strokeWidth={Math.min(e.weight * 1.5, 7) / vp.scale}
-                  opacity={lit ? 0.85 : 0.08}
-                />
-              );
-            })}
-
-            {/* edge weight labels (only when zoomed in) */}
-            {vp.scale > 1.5 && visibleEdges.map((e, i) => {
-              const s = nodeMap.get(e.source), t = nodeMap.get(e.target);
-              if (!s || !t) return null;
-              const lit = e.source === selected || e.target === selected || e.source === hovered || e.target === hovered;
-              if (!lit) return null;
-              return (
-                <text
-                  key={`lbl-${i}`}
-                  x={(s.x + t.x) / 2}
-                  y={(s.y + t.y) / 2}
-                  fontSize={9 / vp.scale}
-                  fill="#71717a"
-                  textAnchor="middle"
-                  className="pointer-events-none select-none"
-                >
-                  {e.weight}×
-                </text>
-              );
-            })}
-
-            {/* nodes */}
-            {visibleNodes.map(n => {
-              const r = nodeR(n);
-              const sr = r / vp.scale;
-              const isSelected = n.id === selected;
-              const isHovered = n.id === hovered;
-              const isFaded = selected !== null && !isSelected && !(selectedNeighbours?.has(n.id) ?? false);
-              const color = NODE_COLORS[n.type] ?? "#a1a1aa";
-              const fs = Math.max(7, Math.min(11, 10 / vp.scale));
-              return (
-                <g
-                  key={n.id}
-                  data-node="1"
-                  transform={`translate(${n.x},${n.y})`}
-                  style={{ cursor: "pointer" }}
-                  opacity={isFaded ? 0.12 : 1}
-                  onMouseDown={ev => handleNodeMouseDown(ev, n.id)}
-                  onClick={ev => handleNodeClick(ev, n.id)}
-                  onDoubleClick={ev => handleNodeDblClick(ev, n.id)}
-                  onMouseEnter={() => setHovered(n.id)}
-                  onMouseLeave={() => setHovered(null)}
-                >
-                  {/* glow ring for selected */}
-                  {isSelected && (
-                    <circle r={sr + 5 / vp.scale} fill="none" stroke="white" strokeWidth={1.5 / vp.scale} opacity={0.3} />
-                  )}
-                  <circle
-                    r={isHovered ? sr * 1.18 : sr}
-                    fill={color}
-                    fillOpacity={isSelected ? 1 : isHovered ? 0.92 : 0.72}
-                    stroke={isSelected ? "white" : isHovered ? color : "none"}
-                    strokeWidth={isSelected ? 2 / vp.scale : 1 / vp.scale}
-                  />
-                  <text
-                    y={sr + fs + 3 / vp.scale}
-                    textAnchor="middle"
-                    fontSize={fs}
-                    fill={isSelected ? "#fff" : isHovered ? "#e4e4e7" : "#a1a1aa"}
-                    fontWeight={isSelected || isHovered ? "600" : "400"}
-                    className="pointer-events-none select-none"
-                  >
-                    {n.label.length > 22 ? n.label.slice(0, 20) + "…" : n.label}
-                  </text>
-                </g>
-              );
-            })}
-          </g>
-
-          {/* Tooltip — in raw SVG coords so it doesn't zoom with the graph */}
-          {hoveredNode && !dragRef.current && (
-            <g>
-              <rect
-                x={tooltipFlip ? mouse.x - 196 : mouse.x + 10}
-                y={Math.min(mouse.y - 20, H - 56)}
-                width={186}
-                height={50}
-                rx={5}
-                fill="#18181b"
-                stroke="#3f3f46"
-                strokeWidth={1}
-              />
-              <text
-                x={tooltipFlip ? mouse.x - 188 : mouse.x + 18}
-                y={Math.min(mouse.y - 20, H - 56) + 17}
-                fontSize={11}
-                fill="#e4e4e7"
-                fontWeight="600"
-                className="pointer-events-none select-none"
-              >
-                {hoveredNode.label.length > 24 ? hoveredNode.label.slice(0, 22) + "…" : hoveredNode.label}
-              </text>
-              <text
-                x={tooltipFlip ? mouse.x - 188 : mouse.x + 18}
-                y={Math.min(mouse.y - 20, H - 56) + 34}
-                fontSize={10}
-                fill="#71717a"
-                className="pointer-events-none select-none"
-              >
-                {hoveredNode.type}  ·  {hoveredNode.story_count} stor{hoveredNode.story_count === 1 ? "y" : "ies"}  ·  dbl-click to open
-              </text>
-            </g>
-          )}
-        </svg>
-      </div>
-
-      {/* Footer */}
-      <div className="mt-2 flex items-center justify-between text-xs text-zinc-600">
-        <span>scroll to zoom · drag canvas to pan · drag nodes to reposition · click to focus · double-click to open profile</span>
-        {visibleNodes.length > 0 && (
-          <span>{visibleNodes.length} nodes · {visibleEdges.length} edges{alphaRef.current > 0.01 ? " · simulating…" : ""}</span>
-        )}
-      </div>
-
-      {/* Selected entity panel */}
-      {selectedNode && (
-        <div className="mt-4 rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <div
-                  className="h-3 w-3 rounded-full shrink-0"
-                  style={{ background: NODE_COLORS[selectedNode.type] ?? "#a1a1aa" }}
-                />
-                <span className="text-sm font-semibold text-zinc-100">{selectedNode.label}</span>
-                <span
-                  className="rounded px-1.5 py-0.5 text-xs"
-                  style={{ background: (NODE_COLORS[selectedNode.type] ?? "#a1a1aa") + "22", color: NODE_COLORS[selectedNode.type] ?? "#a1a1aa" }}
-                >
-                  {selectedNode.type}
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                {selectedNode.story_count} stor{selectedNode.story_count === 1 ? "y" : "ies"} in selected window
-              </p>
-            </div>
-            <button
-              onClick={() => router.push(`/intel/entity/${encodeURIComponent(selectedNode.id)}`)}
-              className="shrink-0 rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-700 hover:text-white transition-colors"
-            >
-              Open profile →
+    <div style={{ maxWidth: 1280, margin: "0 auto" }}>
+      {/* Filter bar */}
+      <div className="glass" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, padding: "10px 16px", borderRadius: "var(--r-pill)", marginBottom: 16 }}>
+        <div style={{ display: "inline-flex", padding: 3, borderRadius: "var(--r-pill)", background: "var(--plane-raised)" }}>
+          {["all", ...entityTypes].map((t) => (
+            <button key={t} type="button" onClick={() => setFilterType(t)} style={{
+              height: 28, padding: "0 14px", border: 0, borderRadius: "var(--r-pill)",
+              background: filterType === t ? "var(--glass-selected)" : "transparent",
+              color: filterType === t ? "var(--ink)" : "var(--ink-muted)",
+              fontWeight: 500, fontSize: 13, cursor: "pointer", textTransform: "capitalize",
+            }}>
+              {t === "all" ? "All types" : t}
             </button>
-          </div>
-
-          {/* Co-occurrence chips */}
-          {(() => {
-            const peers = visibleEdges
-              .filter(e => e.source === selected || e.target === selected)
-              .sort((a, b) => b.weight - a.weight)
-              .map(e => ({ id: e.source === selected ? e.target : e.source, weight: e.weight }));
-            if (!peers.length) return null;
-            return (
-              <div className="mt-3 border-t border-zinc-800 pt-3">
-                <p className="mb-2 text-xs font-medium text-zinc-400">Co-occurs with</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {peers.map(({ id, weight }) => {
-                    const peer = nodeMap.get(id);
-                    if (!peer) return null;
-                    const color = NODE_COLORS[peer.type] ?? "#a1a1aa";
-                    return (
-                      <button
-                        key={id}
-                        onClick={() => setSelected(id)}
-                        className="flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs transition-opacity hover:opacity-75"
-                        style={{ background: color + "18", border: `1px solid ${color}40`, color }}
-                      >
-                        {id}
-                        <span className="opacity-50">{weight}×</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })()}
+          ))}
         </div>
-      )}
+        <label style={{ fontSize: 13, color: "var(--ink-muted)", display: "flex", alignItems: "center", gap: 6 }}>
+          Min stories:
+          <input
+            type="number" min={1} max={100} value={minStories}
+            onChange={(e) => setMinStories(Number(e.target.value))}
+            style={{ width: 52, padding: "2px 6px", border: "1px solid var(--border)", borderRadius: "var(--r-field)", background: "var(--plane-sunk)", color: "var(--ink)", fontSize: 13 }}
+          />
+        </label>
+        <span style={{ marginLeft: "auto", fontSize: 13, color: "var(--ink-muted)" }}>
+          {filteredNodes.length} entities · {filteredEdges.length} links
+        </span>
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "flex-start" }}>
+        {/* SVG canvas */}
+        <div style={{ flex: "999 1 640px", minWidth: 0, ...plane, overflow: "hidden" }}>
+          {loading ? (
+            <div style={{ height: H, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ink-muted)" }}>
+              Building graph…
+            </div>
+          ) : filteredNodes.length === 0 ? (
+            <div style={{ height: H, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ink-muted)" }}>
+              No entities match the current filter. Collect some stories first, or widen the filter.
+            </div>
+          ) : (
+            <svg
+              ref={svgRef}
+              width="100%" viewBox={`0 0 ${W} ${H}`}
+              style={{ cursor: dragging ? "grabbing" : "default", userSelect: "none" }}
+              onMouseMove={onMouseMove}
+              onMouseUp={onMouseUp}
+              onMouseLeave={onMouseUp}
+            >
+              {/* Edges */}
+              {filteredEdges.map((e) => {
+                const s = nodeMap.get(e.source);
+                const t = nodeMap.get(e.target);
+                if (!s || !t) return null;
+                return (
+                  <line
+                    key={`${e.source}-${e.target}`}
+                    x1={s.x} y1={s.y} x2={t.x} y2={t.y}
+                    stroke="var(--line)" strokeWidth={Math.min(3, 1 + e.weight)}
+                  />
+                );
+              })}
+              {/* Nodes */}
+              {filteredNodes.map((n) => {
+                const r = 8 + (n.story_count / maxCount) * 18;
+                const col = entityColor(n.type);
+                const isSelected = selected?.id === n.id;
+                return (
+                  <g key={n.id} transform={`translate(${n.x ?? 0},${n.y ?? 0})`}
+                    style={{ cursor: "grab" }}
+                    onMouseDown={(e) => onNodeMouseDown(e, n.id)}
+                    onClick={() => setSelected(isSelected ? null : n)}
+                  >
+                    <circle r={r} fill={col} fillOpacity={isSelected ? 1 : 0.7}
+                      stroke={isSelected ? "var(--ink)" : col} strokeWidth={isSelected ? 2 : 0} />
+                    <text y={r + 12} textAnchor="middle" fontSize={11} fill="var(--ink-muted)"
+                      style={{ pointerEvents: "none" }}>
+                      {n.label.length > 20 ? n.label.slice(0, 18) + "…" : n.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          )}
+          {/* Legend */}
+          <div style={{ padding: "10px 16px", borderTop: "1px solid var(--line)", display: "flex", flexWrap: "wrap", gap: 14 }}>
+            {Object.entries(ENTITY_COLORS).filter(([k]) => k !== "default").map(([type, col]) => (
+              <span key={type} style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--ink-muted)" }}>
+                <span style={{ width: 10, height: 10, borderRadius: "50%", background: col, display: "inline-block" }} />
+                {type}
+              </span>
+            ))}
+            <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>· Node size = story count</span>
+          </div>
+        </div>
+
+        {/* Selected entity aside */}
+        <aside style={{ flex: "1 1 280px", minWidth: 0 }}>
+          {selected ? (
+            <div style={{ ...plane, padding: 20 }}>
+              <div style={{ marginBottom: 12 }}>
+                <div style={{ fontSize: 11, fontWeight: 600, color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 4 }}>
+                  {selected.type}
+                </div>
+                <h2 style={{ fontSize: 18, fontWeight: 600, margin: "0 0 4px" }}>{selected.label}</h2>
+                <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: 0 }}>
+                  {selected.story_count} {selected.story_count === 1 ? "story" : "stories"}
+                </p>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <button
+                  onClick={() => router.push(`/intel/entity/${encodeURIComponent(selected.label)}`)}
+                  className="btn-accent"
+                  style={{ height: 36, fontSize: 13 }}
+                >
+                  Open entity profile →
+                </button>
+                <button
+                  onClick={() => router.push(`/search?q=${encodeURIComponent(selected.label)}`)}
+                  className="btn-ghost"
+                  style={{ height: 36, fontSize: 13 }}
+                >
+                  Search stories
+                </button>
+              </div>
+              {/* Co-appearing entities */}
+              {filteredEdges.filter((e) => e.source === selected.id || e.target === selected.id).length > 0 && (
+                <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--line)" }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 10 }}>
+                    Often appears with
+                  </div>
+                  {filteredEdges
+                    .filter((e) => e.source === selected.id || e.target === selected.id)
+                    .sort((a, b) => b.weight - a.weight)
+                    .slice(0, 6)
+                    .map((e) => {
+                      const otherId = e.source === selected.id ? e.target : e.source;
+                      const other = nodeMap.get(otherId);
+                      if (!other) return null;
+                      return (
+                        <div key={otherId} style={{ display: "flex", justifyContent: "space-between", padding: "5px 0", borderBottom: "1px solid var(--line)", fontSize: 13 }}>
+                          <span style={{ color: entityColor(other.type) }}>{other.label}</span>
+                          <span style={{ color: "var(--ink-muted)" }}>{e.weight}×</span>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div style={{ ...plane, padding: 20, color: "var(--ink-muted)", fontSize: 14, lineHeight: 1.6 }}>
+              Click a node to see entity details and navigate to the full profile.
+            </div>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

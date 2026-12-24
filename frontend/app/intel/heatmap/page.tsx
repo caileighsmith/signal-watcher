@@ -3,164 +3,196 @@ import { useEffect, useState } from "react";
 
 interface HeatmapData {
   sources: string[];
-  data: Record<string, Record<string, number>>;
+  days: string[];
+  matrix: number[][];
 }
 
-const HOURS = Array.from({ length: 24 }, (_, i) => i);
+const plane: React.CSSProperties = {
+  background: "var(--plane)",
+  borderRadius: "var(--r-plane)",
+  boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
+};
 
-function cellColor(value: number, max: number): string {
-  if (max === 0 || value === 0) return "#18181b";
-  const t = Math.sqrt(value / max);
-  if (t < 0.25) return "#451a03";
-  if (t < 0.5)  return "#92400e";
-  if (t < 0.75) return "#d97706";
-  return "#fbbf24";
+const HEAT_STOPS = [
+  { max: 0,   bg: "var(--plane-sunk)",      text: "var(--ink-muted)" },
+  { max: 5,   bg: "#1a3040",                text: "var(--ink-muted)" },
+  { max: 20,  bg: "#1e4a5a",                text: "var(--ink)" },
+  { max: 60,  bg: "#2a7a8a",                text: "var(--ink)" },
+  { max: Infinity, bg: "#a5c5c9",           text: "#14191c" },
+];
+
+function heatStyle(val: number): React.CSSProperties {
+  const stop = HEAT_STOPS.find((s) => val <= s.max) ?? HEAT_STOPS[HEAT_STOPS.length - 1];
+  return { background: stop.bg, color: stop.text };
 }
 
-function formatHour(h: number): string {
-  if (h === 0) return "12am";
-  if (h === 12) return "12pm";
-  return h < 12 ? `${h}am` : `${h - 12}pm`;
-}
+const WINDOWS = [7, 14, 30, 90];
 
 export default function HeatmapPage() {
-  const [days, setDays] = useState(7);
   const [data, setData] = useState<HeatmapData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [hovered, setHovered] = useState<{ source: string; hour: number; count: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [windowDays, setWindowDays] = useState(14);
+  const [hoveredCell, setHoveredCell] = useState<{ source: string; day: string; val: number } | null>(null);
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/intel/activity-heatmap?days=${days}`)
+    fetch(`/api/intel/heatmap?days=${windowDays}`)
       .then((r) => r.json())
-      .then((d: HeatmapData) => setData(d))
-      .catch(() => setData({ sources: [], data: {} }))
-      .finally(() => setLoading(false));
-  }, [days]);
+      .then((d: HeatmapData) => { setData(d); setLoading(false); })
+      .catch(() => setLoading(false));
+  }, [windowDays]);
 
-  const max = data
-    ? Math.max(
-        1,
-        ...data.sources.flatMap((src) =>
-          HOURS.map((h) => data.data[src]?.[String(h)] ?? 0)
-        )
-      )
-    : 1;
+  function formatDay(iso: string): string {
+    const d = new Date(iso);
+    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
 
-  const CELL = 26;
-  const LABEL_W = 140;
+  const maxVal = data ? Math.max(1, ...data.matrix.flat()) : 1;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8">
-      <div className="mb-4 flex flex-wrap items-center gap-4">
-        <h1 className="text-lg font-semibold text-zinc-100">Activity Heatmap</h1>
-        <span className="text-xs text-zinc-500">items collected by source × hour of day</span>
-        <div className="ml-auto flex items-center gap-3 text-sm">
-          <label className="flex items-center gap-1.5 text-zinc-400">
-            Window
-            <select
-              value={days}
-              onChange={(e) => setDays(Number(e.target.value))}
-              className="rounded bg-zinc-800 px-2 py-1 text-zinc-200 outline-none focus:ring-1 focus:ring-amber-500/50"
-            >
-              {[1, 3, 7, 14, 30].map((d) => (
-                <option key={d} value={d}>{d}d</option>
-              ))}
-            </select>
-          </label>
+    <div style={{ maxWidth: 1280, margin: "0 auto" }}>
+      {/* Filter bar */}
+      <div className="glass" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, padding: "10px 16px", borderRadius: "var(--r-pill)", marginBottom: 16 }}>
+        <div style={{ display: "inline-flex", padding: 3, borderRadius: "var(--r-pill)", background: "var(--plane-raised)" }}>
+          {WINDOWS.map((d) => (
+            <button key={d} type="button" onClick={() => setWindowDays(d)} style={{
+              height: 28, padding: "0 14px", border: 0, borderRadius: "var(--r-pill)",
+              background: windowDays === d ? "var(--glass-selected)" : "transparent",
+              color: windowDays === d ? "var(--ink)" : "var(--ink-muted)",
+              fontWeight: 500, fontSize: 13, cursor: "pointer",
+            }}>
+              {d}d
+            </button>
+          ))}
         </div>
+        <span style={{ fontSize: 13, color: "var(--ink-muted)" }}>
+          Activity heatmap — items collected per source per day
+        </span>
+        {hoveredCell && (
+          <span style={{ marginLeft: "auto", fontSize: 13, color: "var(--ink)" }}>
+            {hoveredCell.source} · {hoveredCell.day}: <strong>{hoveredCell.val}</strong> items
+          </span>
+        )}
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950 p-4">
-        {loading && (
-          <div className="flex h-32 items-center justify-center text-sm text-zinc-400">Loading…</div>
-        )}
+      {loading && <div style={{ ...plane, padding: 32, textAlign: "center", color: "var(--ink-muted)" }}>Loading heatmap…</div>}
 
-        {!loading && data && data.sources.length === 0 && (
-          <div className="flex h-32 items-center justify-center text-sm text-zinc-500">
-            No data in this window.
+      {!loading && !data && (
+        <div style={{ ...plane, padding: 32, textAlign: "center", color: "var(--ink-muted)" }}>
+          No data available. Start collecting first.
+        </div>
+      )}
+
+      {!loading && data && (
+        <div style={{ ...plane, overflow: "auto" }}>
+          <table style={{ borderCollapse: "collapse", minWidth: "100%" }}>
+            <thead>
+              <tr>
+                <th style={{
+                  padding: "8px 12px", textAlign: "left", fontSize: 12, fontWeight: 500,
+                  color: "var(--ink-muted)", background: "var(--plane-raised)",
+                  borderBottom: "1px solid var(--line)", position: "sticky", left: 0, zIndex: 1,
+                  whiteSpace: "nowrap",
+                }}>
+                  Source
+                </th>
+                {data.days.map((day) => (
+                  <th key={day} style={{
+                    padding: "8px 6px", textAlign: "center", fontSize: 11, fontWeight: 500,
+                    color: "var(--ink-muted)", background: "var(--plane-raised)",
+                    borderBottom: "1px solid var(--line)", whiteSpace: "nowrap", minWidth: 44,
+                  }}>
+                    {formatDay(day)}
+                  </th>
+                ))}
+                <th style={{
+                  padding: "8px 12px", textAlign: "right", fontSize: 12, fontWeight: 500,
+                  color: "var(--ink-muted)", background: "var(--plane-raised)",
+                  borderBottom: "1px solid var(--line)", whiteSpace: "nowrap",
+                }}>
+                  Total
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.sources.map((source, si) => {
+                const row = data.matrix[si] ?? [];
+                const rowTotal = row.reduce((a, b) => a + b, 0);
+                return (
+                  <tr key={source}>
+                    <td style={{
+                      padding: "8px 12px", fontSize: 13, fontWeight: 500,
+                      borderBottom: "1px solid var(--line)", background: "var(--plane-raised)",
+                      position: "sticky", left: 0, zIndex: 1, whiteSpace: "nowrap",
+                    }}>
+                      {source}
+                    </td>
+                    {data.days.map((day, di) => {
+                      const val = row[di] ?? 0;
+                      const hs = heatStyle(val);
+                      return (
+                        <td
+                          key={day}
+                          onMouseEnter={() => setHoveredCell({ source, day: formatDay(day), val })}
+                          onMouseLeave={() => setHoveredCell(null)}
+                          style={{
+                            ...hs,
+                            padding: "6px",
+                            textAlign: "center",
+                            fontSize: 12,
+                            fontWeight: val > 0 ? 500 : 400,
+                            borderBottom: "1px solid var(--line)",
+                            cursor: "default",
+                            transition: "opacity 0.1s",
+                            opacity: hoveredCell && hoveredCell.source !== source && hoveredCell.day !== formatDay(day) ? 0.6 : 1,
+                            minWidth: 44,
+                          }}
+                        >
+                          {val > 0 ? val : ""}
+                        </td>
+                      );
+                    })}
+                    <td style={{
+                      padding: "8px 12px", textAlign: "right", fontSize: 17, fontWeight: 600,
+                      borderBottom: "1px solid var(--line)", color: rowTotal > 0 ? "var(--ink)" : "var(--ink-muted)",
+                    }}>
+                      {rowTotal.toLocaleString()}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td style={{ padding: "8px 12px", fontSize: 12, fontWeight: 500, color: "var(--ink-muted)", background: "var(--plane-raised)", position: "sticky", left: 0, borderTop: "1px solid var(--line)" }}>
+                  Total
+                </td>
+                {data.days.map((day, di) => {
+                  const colTotal = data.sources.reduce((sum, _, si) => sum + (data.matrix[si]?.[di] ?? 0), 0);
+                  return (
+                    <td key={day} style={{ padding: "6px", textAlign: "center", fontSize: 12, fontWeight: 600, color: "var(--ink)", borderTop: "1px solid var(--line)", background: "var(--plane-raised)" }}>
+                      {colTotal > 0 ? colTotal : ""}
+                    </td>
+                  );
+                })}
+                <td style={{ padding: "8px 12px", textAlign: "right", fontSize: 17, fontWeight: 700, borderTop: "1px solid var(--line)", background: "var(--plane-raised)" }}>
+                  {data.matrix.flat().reduce((a, b) => a + b, 0).toLocaleString()}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+
+          {/* Legend */}
+          <div style={{ padding: "12px 16px", borderTop: "1px solid var(--line)", display: "flex", alignItems: "center", gap: 4 }}>
+            <span style={{ fontSize: 12, color: "var(--ink-muted)", marginRight: 6 }}>Less</span>
+            {HEAT_STOPS.map((s, i) => (
+              <span key={i} style={{ width: 20, height: 14, borderRadius: 2, background: s.bg, border: "1px solid var(--line)", display: "inline-block" }} />
+            ))}
+            <span style={{ fontSize: 12, color: "var(--ink-muted)", marginLeft: 6 }}>More</span>
+            <span style={{ fontSize: 12, color: "var(--ink-muted)", marginLeft: 20 }}>· Peak: {maxVal.toLocaleString()} items/day</span>
           </div>
-        )}
-
-        {!loading && data && data.sources.length > 0 && (
-          <div className="relative">
-            {/* hour-of-day header */}
-            <div className="flex" style={{ marginLeft: LABEL_W }}>
-              {HOURS.map((h) => (
-                <div
-                  key={h}
-                  className="shrink-0 text-center text-zinc-600 select-none"
-                  style={{ width: CELL, fontSize: 8 }}
-                >
-                  {h % 3 === 0 ? formatHour(h) : ""}
-                </div>
-              ))}
-            </div>
-
-            {/* rows */}
-            {data.sources.map((src) => {
-              const rowTotal = HOURS.reduce(
-                (s, h) => s + (data.data[src]?.[String(h)] ?? 0),
-                0
-              );
-              return (
-                <div key={src} className="flex items-center mt-1">
-                  <div
-                    className="shrink-0 text-right text-xs text-zinc-400 pr-2 truncate"
-                    style={{ width: LABEL_W }}
-                    title={src}
-                  >
-                    {src}
-                    <span className="ml-1 text-zinc-600 text-[10px]">({rowTotal})</span>
-                  </div>
-                  {HOURS.map((h) => {
-                    const count = data.data[src]?.[String(h)] ?? 0;
-                    const isHov = hovered?.source === src && hovered.hour === h;
-                    return (
-                      <div
-                        key={h}
-                        className="shrink-0 rounded-sm cursor-default transition-opacity"
-                        style={{
-                          width: CELL - 2,
-                          height: CELL - 2,
-                          marginRight: 2,
-                          background: cellColor(count, max),
-                          outline: isHov ? "1px solid #fbbf24" : undefined,
-                        }}
-                        onMouseEnter={() => setHovered({ source: src, hour: h, count })}
-                        onMouseLeave={() => setHovered(null)}
-                      />
-                    );
-                  })}
-                </div>
-              );
-            })}
-
-            {/* tooltip */}
-            {hovered && hovered.count > 0 && (
-              <div className="pointer-events-none fixed z-20 rounded border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200 shadow-lg"
-                style={{ bottom: 24, right: 24 }}
-              >
-                <span className="font-medium">{hovered.source}</span>
-                <span className="mx-1 text-zinc-500">·</span>
-                {formatHour(hovered.hour)}
-                <span className="mx-1 text-zinc-500">·</span>
-                <span className="text-amber-400">{hovered.count} items</span>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* colour scale legend */}
-      <div className="mt-3 flex items-center gap-2 text-xs text-zinc-500">
-        <span>less</span>
-        {["#18181b", "#451a03", "#92400e", "#d97706", "#fbbf24"].map((c) => (
-          <span key={c} className="inline-block h-3 w-5 rounded-sm" style={{ background: c }} />
-        ))}
-        <span>more</span>
-        <span className="ml-4 text-zinc-600">Times are local browser timezone</span>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

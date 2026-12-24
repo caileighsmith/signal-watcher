@@ -32,16 +32,13 @@ test("homepage loads with key content and no JS errors", async ({ page }) => {
 
   const nav = page.locator("nav").first();
 
-  // Nav links present
-  for (const label of ["Live Feed", "Search", "Watchlist", "Chat", "Settings"]) {
+  // Primary nav links (always visible — Settings/Admin are in the "More" dropdown)
+  for (const label of ["Feed", "Search", "Watchlist", "Intel", "Digest"]) {
     await expect(nav.getByRole("link", { name: label })).toBeVisible();
   }
 
-  // AI toggle present
-  await expect(nav.getByRole("button", { name: "AI" })).toBeVisible();
-
-  // Intel link present
-  await expect(nav.getByRole("link", { name: "Intel ↗" })).toBeVisible();
+  // AI toggle is in the header (sibling of nav), not inside nav itself
+  await expect(page.getByRole("button", { name: /^AI (on|off)$/ })).toBeVisible();
 
   // Screenshot
   const screenshotPath = path.join(__dirname, "screenshots", "homepage.png");

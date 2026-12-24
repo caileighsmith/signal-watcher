@@ -1,26 +1,44 @@
 "use client";
 import { useState } from "react";
-
+import Link from "next/link";
 import type { DigestResponse, DigestTopicResult } from "@/lib/types";
 import { api } from "@/lib/api";
+import { useAI } from "@/lib/ai-context";
 
 function minutesAgo(isoString: string): string {
   const diff = Math.floor((Date.now() - new Date(isoString).getTime()) / 60_000);
   if (diff < 1) return "just now";
-  if (diff === 1) return "1 minute ago";
-  return `${diff} minutes ago`;
+  return `${diff} minute${diff !== 1 ? "s" : ""} ago`;
 }
 
-function TopicCard({ item }: { item: DigestTopicResult }) {
+const plane: React.CSSProperties = {
+  background: "var(--plane)",
+  borderRadius: "var(--r-plane)",
+  boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
+};
+
+function DigestArticle({ item }: { item: DigestTopicResult }) {
   return (
-    <div className="rounded-lg border border-zinc-700 bg-zinc-800 p-4">
-      <div className="mb-2 flex items-center justify-between gap-4">
-        <h2 className="font-semibold text-white">{item.topic}</h2>
-        <span className="shrink-0 rounded-full bg-zinc-700 px-2 py-0.5 text-xs text-zinc-300">
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 24, padding: "24px 0", borderBottom: "1px solid var(--line)" }}>
+      {/* Left: topic label */}
+      <div style={{ flex: "1 1 220px", minWidth: 0 }}>
+        <h2 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 4px" }}>{item.topic}</h2>
+        <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: 0 }}>
           {item.story_count} {item.story_count === 1 ? "story" : "stories"}
-        </span>
+        </p>
       </div>
-      <p className="text-sm leading-relaxed text-zinc-300">{item.summary}</p>
+      {/* Right: summary */}
+      <div style={{ flex: "999 1 460px", minWidth: 0 }}>
+        <p style={{ fontSize: 14, lineHeight: 1.65, color: "var(--ink)", margin: "0 0 10px" }}>
+          {item.summary}
+        </p>
+        <Link
+          href={`/search?q=${encodeURIComponent(item.topic)}`}
+          style={{ fontSize: 13, color: "var(--accent-ink)" }}
+        >
+          Open stories →
+        </Link>
+      </div>
     </div>
   );
 }
@@ -29,6 +47,9 @@ export default function DigestPage() {
   const [digest, setDigest] = useState<DigestResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [digestTime, setDigestTime] = useState("");
+  const [timeSaved, setTimeSaved] = useState(false);
+  const { aiEnabled } = useAI();
 
   async function generate() {
     setLoading(true);
@@ -44,55 +65,120 @@ export default function DigestPage() {
     }
   }
 
+  async function saveTime() {
+    try {
+      await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ digest_slack_time: digestTime }),
+      });
+      setTimeSaved(true);
+      setTimeout(() => setTimeSaved(false), 2000);
+    } catch { /* ignore */ }
+  }
+
+  const topicCount = digest?.topics.length ?? 0;
+
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
-      <div className="mb-6 flex items-center justify-between">
+    <div style={{ maxWidth: 1280, margin: "0 auto" }}>
+      {/* Page header */}
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 12, marginBottom: 20 }}>
         <div>
-          <h1 className="text-xl font-bold text-white">Daily Digest</h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            AI-generated summaries of the top stories per watchlist topic from the last 24 hours.
-          </p>
+          <h1 style={{ fontSize: 22, fontWeight: 600, margin: 0 }}>
+            {digest ? `${topicCount} topic${topicCount !== 1 ? "s" : ""}, last 24 hours` : "Daily Digest"}
+          </h1>
+          {digest && (
+            <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "4px 0 0" }}>
+              Generated {minutesAgo(digest.generated_at)}
+            </p>
+          )}
         </div>
         <button
-          onClick={generate}
-          disabled={loading}
-          className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+          onClick={() => void generate()}
+          disabled={loading || !aiEnabled}
+          className="btn-accent"
+          style={{ marginLeft: "auto", whiteSpace: "nowrap" }}
         >
-          {loading ? "Generating…" : digest ? "Regenerate" : "Generate digest"}
+          {loading ? "Generating…" : digest ? "Generate again" : "Generate digest"}
         </button>
       </div>
 
       {error && (
-        <div className="mb-4 rounded-md border border-red-700 bg-red-900/30 px-4 py-3 text-sm text-red-300">
+        <div style={{
+          ...plane, padding: 16, marginBottom: 20,
+          border: "1px solid var(--danger-fill)", color: "var(--danger-text)",
+        }}>
           {error}
         </div>
       )}
 
-      {digest && !loading && (
-        <p className="mb-4 text-xs text-zinc-500">
-          Last generated {minutesAgo(digest.generated_at)}
-        </p>
+      {/* AI off state */}
+      {!aiEnabled && !digest && (
+        <div style={{ ...plane, padding: 24 }}>
+          <p style={{ fontSize: 15, fontWeight: 500, margin: "0 0 8px" }}>The digest needs AI</p>
+          <p style={{ fontSize: 14, color: "var(--ink-muted)", margin: 0 }}>
+            Enable AI mode using the toggle in the top nav, then generate a digest.
+          </p>
+        </div>
       )}
 
+      {/* Skeleton loading */}
       {loading && (
-        <div className="space-y-4">
+        <div style={{ ...plane, padding: 24 }}>
           {[1, 2, 3].map((i) => (
-            <div key={i} className="h-24 animate-pulse rounded-lg bg-zinc-800" />
+            <div key={i} style={{
+              height: 80, borderRadius: "var(--r-plane)", background: "var(--plane-raised)",
+              marginBottom: 12, opacity: 0.6,
+            }} />
           ))}
         </div>
       )}
 
-      {!loading && digest && digest.topics.length === 0 && (
-        <p className="text-sm text-zinc-500">No stories in the last 24 hours for any watchlist topic.</p>
-      )}
+      {!loading && digest && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
+          {/* Articles section */}
+          <section style={{ flex: "999 1 640px", minWidth: 0 }}>
+            {digest.topics.length === 0 ? (
+              <div style={{ ...plane, padding: "40px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
+                No stories in the last 24 hours for any watchlist topic.
+              </div>
+            ) : (
+              <div style={{ ...plane, padding: "0 24px" }}>
+                {digest.topics.map((item, i) => (
+                  <DigestArticle key={item.topic + i} item={item} />
+                ))}
+              </div>
+            )}
+          </section>
 
-      {!loading && digest && digest.topics.length > 0 && (
-        <div className="space-y-4">
-          {digest.topics.map((item) => (
-            <TopicCard key={item.topic} item={item} />
-          ))}
+          {/* Slack delivery aside */}
+          <aside style={{ flex: "1 1 300px", minWidth: 0 }}>
+            <div style={{ ...plane, padding: 20 }}>
+              <h2 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 16px" }}>Send it to Slack</h2>
+              <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>
+                Daily time (UTC)
+              </label>
+              <input
+                type="time"
+                value={digestTime}
+                onChange={(e) => setDigestTime(e.target.value)}
+                className="field"
+                style={{ marginBottom: 10 }}
+              />
+              <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "0 0 12px" }}>
+                Leave empty to disable daily digest delivery.
+              </p>
+              <button
+                onClick={() => void saveTime()}
+                className="btn-accent"
+                style={{ height: 32, padding: "0 16px", fontSize: 13 }}
+              >
+                {timeSaved ? "Saved!" : "Save"}
+              </button>
+            </div>
+          </aside>
         </div>
       )}
-    </main>
+    </div>
   );
 }
