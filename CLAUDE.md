@@ -69,8 +69,19 @@ docker compose up --build   # Docker
 - PR before merging — even solo. Keeps history clean and makes it easy to revert.
 - Commit message format: `feat:`, `fix:`, `chore:` prefix, one line summary, blank line, then detail if needed.
 
+## UI testing
+
+After any UI change, run `npm run test:e2e` from `frontend/` and look at the screenshots in `frontend/e2e/screenshots/`. A passing test does not mean the page looks right — always check the screenshot. Playwright uses Chromium headless with one worker; it auto-starts the dev server if not already running.
+
+## Definition of done
+
+- Backend changes: run `make test` (pytest), then call the affected endpoint and check the real response
+- Frontend changes: run `npm run typecheck` from `frontend/`, plus the UI testing steps above
+- New features and bug fixes need a test that covers them
+- Never delete, skip, or weaken a test to make it pass without asking first
+- When finished, show the commands run and their output. If something couldn't be checked, say so explicitly.
+
 ## What's pending
 
-- Playwright e2e test
 - Anthropic and OpenAI providers are stubs (Gemini is the working provider)
 - Reddit collector built but disabled — needs reddit.com/prefs/apps registration
