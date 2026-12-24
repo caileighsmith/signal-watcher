@@ -1,6 +1,6 @@
 # Signal Watcher
 
-A local web app that monitors free public data sources for items matching a user-defined watchlist, clusters them into stories, and surfaces them in a live feed. Useful for following prediction markets.
+A local-only OSINT and intelligence workbench. Collects signals from free public sources, clusters them into stories, and surfaces patterns through an interactive Intel dashboard — entity graphs, timelines, heatmaps, AI-generated briefs, and on-demand situation reports.
 
 **Standard mode runs entirely locally — no API keys, no accounts, no cost.**
 
@@ -73,6 +73,39 @@ Pre-populates the feed with fixture items so you can see the UI without waiting 
 make test    # pytest (backend)
 make lint    # ruff + mypy + tsc
 ```
+
+---
+
+## AI features
+
+The nav bar has an **AI** pill toggle. When off, no LLM calls are made anywhere in the app — enforced at the backend, not just the UI. Disabling AI never affects data collection or the Intel views (entity graph, timeline, heatmap all work without AI).
+
+When AI is on, the following features activate:
+- **Search synthesis** — 2-3 sentence summary of what your intel says about a query
+- **Entity briefs** — AI paragraph combining Wikipedia/DuckDuckGo context with your internal intel
+- **Sitrep** — structured on-demand situation report from collected stories
+- **Story classification** — intent, credibility, key quote, named entity extraction
+
+To use AI features, add a key to `backend/.env`:
+
+```
+GEMINI_API_KEY=...   # recommended — Gemini 2.0 Flash (fully implemented)
+```
+
+Wikipedia and DuckDuckGo enrichment on entity profile pages always works — they are free public APIs, not LLMs.
+
+---
+
+## Intel workbench
+
+| Page | URL | What it shows |
+|------|-----|---------------|
+| Search | `/search` | FTS5 full-text search + AI synthesis |
+| Graph | `/intel/graph` | Entity co-occurrence network |
+| Timeline | `/intel/timeline` | Stories on a time axis — 1h to 30d window |
+| Heatmap | `/intel/heatmap` | Source activity by hour of day |
+| Sitrep | `/intel/sitrep` | On-demand AI situation report |
+| Entity profile | `/intel/entity/{name}` | Per-entity page with external context + internal intel |
 
 ---
 

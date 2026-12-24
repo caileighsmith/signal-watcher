@@ -2,7 +2,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import type { StoryResponse, WatchlistEntry } from "@/lib/types";
+import type { ItemResponse, StoryResponse, StoryWithItems, WatchlistEntry } from "@/lib/types";
 import { useAI } from "@/lib/ai-context";
 
 function timeAgo(iso: string): string {
@@ -42,6 +42,116 @@ export default function SearchPageWrapper() {
     <Suspense fallback={<div className="mx-auto max-w-5xl px-4 py-8 text-sm text-zinc-500">Loading…</div>}>
       <SearchPage />
     </Suspense>
+  );
+}
+
+function timeAgoShort(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
+function ExpandableStory({ story, query, watchlistNames }: { story: StoryResponse; query: string; watchlistNames: Record<number, string> }) {
+  const [expanded, setExpanded] = useState(false);
+  const [items, setItems] = useState<ItemResponse[] | null>(null);
+  const [fetching, setFetching] = useState(false);
+
+  async function fetchItems(): Promise<ItemResponse[]> {
+    if (items !== null) return items;
+    setFetching(true);
+    try {
+      const d = await fetch(`/api/stories/${story.id}`).then((r) => r.json()) as StoryWithItems;
+      const fetched = d.items ?? [];
+      setItems(fetched);
+      return fetched;
+    } catch {
+      setItems([]);
+      return [];
+    } finally {
+      setFetching(false);
+    }
+  }
+
+  async function openPrimary() {
+    const fetched = await fetchItems();
+    const primary = fetched.find((i) => !["bluesky", "mastodon"].includes(i.source)) ?? fetched[0];
+    if (primary) window.open(primary.url, "_blank", "noopener,noreferrer");
+  }
+
+  async function toggleExpand(e: React.MouseEvent) {
+    e.stopPropagation();
+    await fetchItems();
+    setExpanded((v) => !v);
+  }
+
+  const topicNames = story.matched_watchlist_ids.map((id) => watchlistNames[id]).filter(Boolean).join(", ");
+
+  return (
+    <div className="rounded-lg border border-zinc-800 bg-zinc-900 overflow-hidden">
+      <div className="p-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+          <span className={`font-medium ${CONFIDENCE_COLOURS[story.confidence] ?? "text-zinc-400"}`}>
+            {story.confidence.replace("_", " ")}
+          </span>
+          {topicNames && <span className="rounded bg-zinc-800 px-2 py-0.5 text-zinc-400">{topicNames}</span>}
+          <span className="ml-auto flex items-center gap-2">
+            <span>{timeAgo(story.updated_at)}</span>
+            <button
+              onClick={toggleExpand}
+              className="rounded px-1.5 py-0.5 text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 transition-colors"
+              title="Show all sources"
+            >
+              {fetching ? "…" : expanded ? "▲" : `▼ ${story.source_count}`}
+            </button>
+          </span>
+        </div>
+
+        <button
+          onClick={openPrimary}
+          className="mt-2 block w-full text-left text-sm font-medium text-zinc-100 hover:text-amber-300 leading-snug transition-colors"
+        >
+          {highlight(story.headline, query)} ↗
+        </button>
+
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-600">
+          {story.entities.slice(0, 5).map((e) => (
+            <Link
+              key={e.name}
+              href={`/intel/entity/${encodeURIComponent(e.name)}`}
+              className="text-zinc-500 hover:text-zinc-300 transition-colors"
+            >
+              {e.name}
+            </Link>
+          ))}
+        </div>
+      </div>
+
+      {expanded && items && (
+        <div className="border-t border-zinc-800 px-4 pb-3 pt-2 space-y-1">
+          {items.length === 0 && <p className="text-xs text-zinc-500">No items.</p>}
+          {items.map((item) => (
+            <a
+              key={item.id}
+              href={item.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-zinc-800 transition-colors group"
+            >
+              <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-400 group-hover:text-zinc-200">
+                {item.source_name}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-xs text-zinc-300 group-hover:text-white">
+                {highlight(item.title, query)}
+              </span>
+              <span className="shrink-0 text-xs text-zinc-600 group-hover:text-zinc-400">↗</span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -213,43 +323,14 @@ function SearchPage() {
 
         {!loading && results.length > 0 && (
           <div className="space-y-3">
-            {results.map((story) => {
-              const topicNames = story.matched_watchlist_ids
-                .map((id) => watchlistNames[id])
-                .filter(Boolean)
-                .join(", ");
-              return (
-                <div key={story.id} className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-                    <span className={`font-medium ${CONFIDENCE_COLOURS[story.confidence] ?? "text-zinc-400"}`}>
-                      {story.confidence.replace("_", " ")}
-                    </span>
-                    {topicNames && (
-                      <span className="rounded bg-zinc-800 px-2 py-0.5 text-zinc-400">{topicNames}</span>
-                    )}
-                    <span className="ml-auto">{timeAgo(story.updated_at)}</span>
-                  </div>
-                  <Link
-                    href={`/?story=${story.id}`}
-                    className="mt-2 block text-sm font-medium text-zinc-100 hover:text-white leading-snug"
-                  >
-                    {highlight(story.headline, committed)}
-                  </Link>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-600">
-                    <span>{story.source_count} source{story.source_count !== 1 ? "s" : ""}</span>
-                    {story.entities.slice(0, 5).map((e) => (
-                      <Link
-                        key={e.name}
-                        href={`/intel/entity/${encodeURIComponent(e.name)}`}
-                        className="text-zinc-500 hover:text-zinc-300 transition-colors"
-                      >
-                        {e.name}
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+            {results.map((story) => (
+              <ExpandableStory
+                key={story.id}
+                story={story}
+                query={committed}
+                watchlistNames={watchlistNames}
+              />
+            ))}
           </div>
         )}
 

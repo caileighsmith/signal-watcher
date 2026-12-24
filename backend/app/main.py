@@ -18,11 +18,14 @@ from fastapi.responses import StreamingResponse
 from sse_starlette.sse import EventSourceResponse
 
 from .classifier import (
+    CHAT_PROMPT,
     DIGEST_PROMPT,
     ENTITY_BRIEF_PROMPT,
     GENERATE_PROMPT,
     SEARCH_SYNTHESIS_PROMPT,
     SITREP_PROMPT,
+    build_chat_context,
+    build_history_section,
     get_provider,
     parse_digest_response,
     parse_entity_brief_response,
@@ -30,6 +33,7 @@ from .classifier import (
     parse_search_synthesis,
     parse_sitrep_response,
 )
+from .embeddings import OllamaEmbedProvider, get_embed_provider
 from .collectors.base import SourceHealth
 from .collectors.bluesky import SOURCE_DISPLAY as BS_DISPLAY
 from .collectors.bluesky import SOURCE_ID as BS_ID
@@ -63,9 +67,16 @@ from .enrichment import fetch_ddg, fetch_wikipedia
 from .models import (
     AdminAuthRequest,
     AppSettings,
+    ChatRequest,
+    ChatResponse,
+    ChatSessionDetail,
+    ChatSessionSummary,
+    ChatSource,
+    ChatTitleUpdate,
     DemoInjectRequest,
     DigestResponse,
     DigestTopicResult,
+    EmbeddingStatusResponse,
     EntityEnrichment,
     SearchSynthesisRequest,
     SearchSynthesisResponse,
@@ -494,6 +505,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if ai_provider is not None:
         log.info("AI provider configured: %s / %s", settings.ai_provider, settings.ai_model)
 
+    embed_provider = get_embed_provider(
+        embedding_provider=settings.embedding_provider,
+        embedding_model=settings.embedding_model,
+        ollama_base_url=settings.ollama_base_url or config.ollama_base_url,
+        gemini_api_key=config.gemini_api_key,
+        openai_api_key=config.openai_api_key,
+    )
+    if embed_provider is not None:
+        dim = embed_provider.dimensions
+        ready = repo.ensure_vec_table(dim)
+        log.info(
+            "Embedding provider: %s / %s (dim=%d, vec_table=%s)",
+            settings.embedding_provider, settings.embedding_model, dim, "ok" if ready else "unavailable",
+        )
+
     async def _broadcast_with_slack(event_type: str, story: Any) -> None:
         await _broadcast(event_type, story)
         breaking_url = repo.get_slack_webhook("breaking") or config.slack_webhook_url
@@ -524,9 +550,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
         asyncio.create_task(_post_and_store_ts(), name="slack_alert")
 
-    pipeline = Pipeline(repo, _broadcast_with_slack, provider=ai_provider)
+    pipeline = Pipeline(repo, _broadcast_with_slack, provider=ai_provider, embed_provider=embed_provider)
     app.state.repo = repo
     app.state.pipeline = pipeline
+    app.state.embed_provider = embed_provider
 
     if not config.demo_mode:
         for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, GITHUB_ID, MASTODON_ID, WIKIPEDIA_ID, EDGAR_ID, CL_ID):
@@ -675,6 +702,7 @@ async def list_stories(
     source: str | None = None,
     since: str | None = None,
     until: str | None = None,
+    story_type: str | None = None,
     page: int = 1,
     limit: int = 50,
 ) -> StoryListResponse:
@@ -688,6 +716,7 @@ async def list_stories(
         source=source,
         since=since,
         until=until,
+        story_type=story_type,
         page=page,
         limit=limit,
     )
@@ -1391,6 +1420,294 @@ async def admin_classifier_clear_all(
 ) -> dict[str, bool]:
     _repo(request).clear_all_classifier_cache()
     return {"ok": True}
+
+
+@app.post("/api/admin/wipe")
+async def admin_wipe(
+    request: Request,
+    body: dict[str, str],
+    _: None = Depends(_require_admin_token),
+) -> dict[str, Any]:
+    if body.get("confirm") != "DELETE":
+        raise HTTPException(status_code=400, detail="Confirmation required: send confirm='DELETE'")
+
+    # pause all running collectors first
+    for task in list(_collector_tasks_by_id.values()):
+        task.cancel()
+    _collector_tasks_by_id.clear()
+    for src_id in list(_health_registry):
+        _health_registry[src_id].enabled = False
+
+    db = _repo(request).db
+    db.execute("PRAGMA foreign_keys=OFF")
+    try:
+        db.executescript("""
+            DELETE FROM stories;
+            DELETE FROM items;
+            DELETE FROM entity_enrichments;
+            DELETE FROM watchlist;
+            DELETE FROM slack_webhooks;
+            DELETE FROM settings;
+        """)
+        # rebuild FTS indexes clean (triggers may leave orphan data after bulk delete)
+        db.execute("INSERT INTO stories_fts(stories_fts) VALUES('delete-all')")
+        db.execute("INSERT INTO items_fts(items_fts) VALUES('delete-all')")
+        db.commit()
+    finally:
+        db.execute("PRAGMA foreign_keys=ON")
+
+    # shrink WAL and DB file on disk
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.execute("VACUUM")
+
+    # clear all in-memory state
+    _digest_cache.clear()
+    _trend_fired_at.clear()
+    _cold_story_alerted.clear()
+    global _last_digest_fired_key
+    _last_digest_fired_key = ""
+    for q in list(_sse_queues):
+        try:
+            q.put_nowait({"event": "wipe", "data": {}})
+        except Exception:
+            pass
+
+    log.warning("FULL WIPE performed — all user data deleted")
+    return {"ok": True, "wiped_at": datetime.now(UTC).isoformat()}
+
+
+# ── Chat ──────────────────────────────────────────────────────────────────────
+
+@app.get("/api/chat/sessions", response_model=list[ChatSessionSummary])
+async def list_chat_sessions(request: Request) -> list[ChatSessionSummary]:
+    return [ChatSessionSummary(**s) for s in _repo(request).list_chat_sessions()]
+
+
+@app.get("/api/chat/sessions/{session_id}", response_model=ChatSessionDetail)
+async def get_chat_session(request: Request, session_id: int) -> ChatSessionDetail:
+    session = _repo(request).get_chat_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return ChatSessionDetail(**session)
+
+
+@app.delete("/api/chat/sessions/{session_id}")
+async def delete_chat_session(request: Request, session_id: int) -> dict[str, int]:
+    _repo(request).delete_chat_session(session_id)
+    return {"deleted": session_id}
+
+
+@app.patch("/api/chat/sessions/{session_id}/title")
+async def rename_chat_session(request: Request, session_id: int, body: ChatTitleUpdate) -> dict[str, bool]:
+    _repo(request).update_chat_session_title(session_id, body.title)
+    return {"ok": True}
+
+
+@app.get("/api/chat/status", response_model=EmbeddingStatusResponse)
+async def chat_status(request: Request) -> EmbeddingStatusResponse:
+    from .db.init import is_vec_available
+    settings = _repo(request).get_settings()
+    counts = _repo(request).get_embedding_counts()
+
+    # Build from current DB settings so it reflects changes without a restart
+    embed_provider = get_embed_provider(
+        embedding_provider=settings.embedding_provider,
+        embedding_model=settings.embedding_model,
+        ollama_base_url=settings.ollama_base_url or config.ollama_base_url,
+        gemini_api_key=config.gemini_api_key,
+        openai_api_key=config.openai_api_key,
+    )
+
+    ollama_healthy = False
+    ollama_detail = ""
+    if isinstance(embed_provider, OllamaEmbedProvider):
+        ollama_healthy, ollama_detail = await embed_provider.health_check()
+    elif embed_provider is not None:
+        ollama_healthy = True
+        ollama_detail = "api provider"
+
+    embedded = counts["embedded"]
+    total = counts["total"]
+    return EmbeddingStatusResponse(
+        provider=settings.embedding_provider,
+        model=settings.embedding_model,
+        vec_available=is_vec_available(),
+        ollama_healthy=ollama_healthy,
+        ollama_detail=ollama_detail,
+        embedded_count=embedded,
+        total_stories=total,
+        coverage_pct=round(embedded / total * 100, 1) if total else 0.0,
+    )
+
+
+@app.post("/api/chat/backfill")
+async def chat_backfill(request: Request) -> dict[str, Any]:
+    settings = _repo(request).get_settings()
+    if settings.mode != "ai":
+        raise HTTPException(status_code=400, detail="AI mode is disabled.")
+
+    # Build provider from current DB settings (no restart required after config change)
+    embed_provider = get_embed_provider(
+        embedding_provider=settings.embedding_provider,
+        embedding_model=settings.embedding_model,
+        ollama_base_url=settings.ollama_base_url or config.ollama_base_url,
+        gemini_api_key=config.gemini_api_key,
+        openai_api_key=config.openai_api_key,
+    )
+    if embed_provider is None:
+        raise HTTPException(status_code=400, detail="No embedding provider configured.")
+
+    repo = _repo(request)
+    # Ensure vec table exists for this provider's dimension
+    repo.ensure_vec_table(embed_provider.dimensions)
+
+    stories = repo.get_unembedded_stories(limit=10_000)
+    if not stories:
+        return {"queued": 0, "message": "All stories are already embedded."}
+
+    async def _run_backfill() -> None:
+        sem = asyncio.Semaphore(4)  # max 4 concurrent Ollama requests
+
+        async def _embed_one(story_id: int, headline: str, body: str | None) -> None:
+            async with sem:
+                try:
+                    words = f"{headline} {body or ''}".split()
+                    text = " ".join(words[:300])
+                    embedding = await embed_provider.embed(text)
+                    repo.store_embedding(story_id, embedding, embed_provider.model_name)
+                except Exception as exc:
+                    log.warning("backfill embed failed story %d: %s", story_id, exc)
+
+        tasks = []
+        for story in stories:
+            body_row = repo.db.execute(
+                "SELECT text FROM items WHERE story_id = ? AND text IS NOT NULL LIMIT 1", (story.id,)
+            ).fetchone()
+            body = body_row["text"] if body_row else None
+            tasks.append(asyncio.create_task(_embed_one(story.id, story.headline, body)))
+
+        await asyncio.gather(*tasks)
+        log.info("backfill complete: embedded %d stories", len(stories))
+
+    asyncio.create_task(_run_backfill(), name="embed_backfill")
+    return {"queued": len(stories), "message": f"Embedding {len(stories)} stories in background — this may take a few minutes."}
+
+
+@app.post("/api/chat", response_model=ChatResponse)
+async def chat(request: Request, body: ChatRequest) -> ChatResponse:
+    settings = _repo(request).get_settings()
+    if settings.mode != "ai":
+        raise HTTPException(status_code=400, detail="AI mode is disabled.")
+    provider = get_provider(
+        ai_provider=settings.ai_provider,
+        ai_model=settings.ai_model,
+        anthropic_api_key=config.anthropic_api_key,
+        openai_api_key=config.openai_api_key,
+        gemini_api_key=config.gemini_api_key,
+    )
+    if provider is None:
+        raise HTTPException(status_code=400, detail="No AI generation provider configured.")
+
+    repo = _repo(request)
+    # Build embed provider from current DB settings (no restart needed after config change)
+    embed_provider = get_embed_provider(
+        embedding_provider=settings.embedding_provider,
+        embedding_model=settings.embedding_model,
+        ollama_base_url=settings.ollama_base_url or config.ollama_base_url,
+        gemini_api_key=config.gemini_api_key,
+        openai_api_key=config.openai_api_key,
+    )
+    retrieval_method = "fts"
+    raw_sources: list[dict[str, Any]] = []
+
+    # Semantic retrieval (preferred)
+    if embed_provider is not None:
+        try:
+            query_embedding = await embed_provider.embed(body.message)
+            raw_sources = repo.search_similar_stories(
+                query_embedding, limit=body.top_k, watchlist_id=body.watchlist_id
+            )
+            if raw_sources:
+                retrieval_method = "semantic"
+        except Exception as exc:
+            log.warning("embedding retrieval failed, falling back to FTS: %s", exc)
+
+    # FTS fallback
+    if not raw_sources:
+        stories = repo.search_stories(
+            query=body.message,
+            watchlist_id=body.watchlist_id,
+            limit=body.top_k,
+        )
+        raw_sources = [
+            {
+                "id": s.id,
+                "headline": s.headline,
+                "confidence": s.confidence,
+                "source_count": s.source_count,
+                "updated_at": s.updated_at,
+                "entities": s.entities,
+            }
+            for s in stories
+        ]
+
+    # Enrich with entities if not already present (semantic search doesn't include them)
+    for src in raw_sources:
+        if "entities" not in src or not src["entities"]:
+            story = repo.get_story(src["id"])
+            src["entities"] = story.entities if story else []
+
+    context = build_chat_context(raw_sources)
+    history_section = build_history_section([m.model_dump() for m in body.history])
+
+    prompt = CHAT_PROMPT.format(
+        story_count=len(raw_sources),
+        context=context,
+        history_section=history_section,
+        question=body.message,
+    )
+    try:
+        reply = await provider.complete(prompt)
+    except Exception as exc:
+        log.warning("chat generation failed: %s", exc)
+        raise HTTPException(status_code=500, detail=f"AI generation failed: {exc}") from exc
+
+    sources = [
+        ChatSource(
+            id=s["id"],
+            headline=s["headline"],
+            confidence=s["confidence"],
+            source_count=s["source_count"],
+            updated_at=s["updated_at"],
+        )
+        for s in raw_sources[:5]
+    ]
+
+    # Persist to chat session
+    if body.session_id is None:
+        title = body.message.strip()[:60]
+        if len(body.message.strip()) > 60:
+            title = title.rsplit(" ", 1)[0] + "…"
+        session_id = repo.create_chat_session(title or "New conversation")
+    else:
+        if repo.get_chat_session(body.session_id) is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        session_id = body.session_id
+
+    repo.add_chat_message(session_id, "user", body.message)
+    repo.add_chat_message(
+        session_id, "assistant", reply.strip(),
+        sources=[s.model_dump() for s in sources],
+        retrieval_method=retrieval_method,
+    )
+
+    return ChatResponse(
+        reply=reply.strip(),
+        sources=sources,
+        retrieval_method=retrieval_method,
+        story_count=len(raw_sources),
+        session_id=session_id,
+    )
 
 
 # ── Demo / test injection ──────────────────────────────────────────────────────

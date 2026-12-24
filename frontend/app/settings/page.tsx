@@ -24,6 +24,11 @@ function SaveStatus({ status }: { status: SaveState }) {
   return <span className="text-xs text-red-400">Error saving</span>;
 }
 
+interface RssFeed {
+  name: string;
+  url: string;
+}
+
 export default function SettingsPage() {
   const [sources, setSources] = useState<SourceHealth[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -38,6 +43,16 @@ export default function SettingsPage() {
   const [slackConfidence, setSlackConfidence] = useState<string>("widely_reported");
   const [slackIntent, setSlackIntent] = useState<string>("breaking");
   const [digestTime, setDigestTime] = useState<string>("");
+  // Embedding
+  const [embedProvider, setEmbedProvider] = useState<string>("none");
+  const [embedModel, setEmbedModel] = useState<string>("nomic-embed-text");
+  const [ollamaBaseUrl, setOllamaBaseUrl] = useState<string>("http://localhost:11434");
+  const [embedStatus, setEmbedStatus] = useState<SaveState>("idle");
+  const [embedHealth, setEmbedHealth] = useState<{ ollama_healthy: boolean; ollama_detail: string; embedded_count: number; total_stories: number; coverage_pct: number } | null>(null);
+  const [rssFeeds, setRssFeeds] = useState<RssFeed[]>([]);
+  const [rssSaveStatus, setRssSaveStatus] = useState<SaveState>("idle");
+  const [newFeedName, setNewFeedName] = useState("");
+  const [newFeedUrl, setNewFeedUrl] = useState("");
   const [slackSaveStatus, setSlackSaveStatus] = useState<SaveState>("idle");
   const [slackTestStatus, setSlackTestStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [slackTestMsg, setSlackTestMsg] = useState<string | null>(null);
@@ -53,6 +68,11 @@ export default function SettingsPage() {
       setSlackConfidence(s.webhook_threshold_confidence ?? "widely_reported");
       setSlackIntent(s.webhook_threshold_intent ?? "breaking");
       setDigestTime(s.digest_slack_time ?? "");
+      setEmbedProvider((s as AppSettings & { embedding_provider?: string }).embedding_provider ?? "none");
+      setEmbedModel((s as AppSettings & { embedding_model?: string }).embedding_model ?? "nomic-embed-text");
+      setOllamaBaseUrl((s as AppSettings & { ollama_base_url?: string }).ollama_base_url ?? "http://localhost:11434");
+      const rssSource = s.sources["rss_news"] as { feeds?: RssFeed[] } | undefined;
+      setRssFeeds(rssSource?.feeds ?? []);
     });
     fetch("/api/settings/ai-status")
       .then((r) => r.json())
@@ -60,11 +80,41 @@ export default function SettingsPage() {
         setSlackConfigured(d.slack_webhook_configured ?? false);
       })
       .catch(() => undefined);
+    fetch("/api/chat/status")
+      .then(r => r.json())
+      .then(setEmbedHealth)
+      .catch(() => undefined);
   }, []);
 
   function handleProviderChange(provider: string) {
     setAiProvider(provider);
     setAiModel(PROVIDER_DEFAULTS[provider] ?? "");
+  }
+
+  async function saveRssFeeds(feeds: RssFeed[]) {
+    setRssSaveStatus("saving");
+    try {
+      await api.sources.update("rss_news", { feeds });
+      setRssFeeds(feeds);
+      setRssSaveStatus("saved");
+      setTimeout(() => setRssSaveStatus("idle"), 2000);
+    } catch {
+      setRssSaveStatus("error");
+    }
+  }
+
+  function addFeed() {
+    const name = newFeedName.trim();
+    const url = newFeedUrl.trim();
+    if (!name || !url.startsWith("http")) return;
+    const updated = [...rssFeeds, { name, url }];
+    setNewFeedName("");
+    setNewFeedUrl("");
+    void saveRssFeeds(updated);
+  }
+
+  function removeFeed(index: number) {
+    void saveRssFeeds(rssFeeds.filter((_, i) => i !== index));
   }
 
   async function toggleSource(id: string, enabled: boolean) {
@@ -117,6 +167,22 @@ export default function SettingsPage() {
       setTimeout(() => setAiStatus("idle"), 2000);
     } catch {
       setAiStatus("error");
+    }
+  }
+
+  async function saveEmbeddingSettings() {
+    if (!settings) return;
+    setEmbedStatus("saving");
+    try {
+      const updated = { ...settings, embedding_provider: embedProvider, embedding_model: embedModel, ollama_base_url: ollamaBaseUrl };
+      await api.settings.update(updated as AppSettings);
+      setSettings(updated as AppSettings);
+      setEmbedStatus("saved");
+      setTimeout(() => setEmbedStatus("idle"), 2000);
+      // Refresh health after save
+      fetch("/api/chat/status").then(r => r.json()).then(setEmbedHealth).catch(() => undefined);
+    } catch {
+      setEmbedStatus("error");
     }
   }
 
@@ -218,6 +284,65 @@ export default function SettingsPage() {
               </div>
             );
           })}
+        </div>
+      </section>
+
+      {/* ── RSS Feeds ────────────────────────────────────────────────────── */}
+      <section>
+        <div className="mb-3 flex items-center gap-3">
+          <h2 className="text-sm font-medium text-zinc-400 uppercase tracking-wider">RSS Feeds</h2>
+          <span className="text-xs text-zinc-600">{rssFeeds.length} configured</span>
+          <SaveStatus status={rssSaveStatus} />
+        </div>
+
+        {/* Add new feed */}
+        <div className="mb-3 flex gap-2">
+          <input
+            type="text"
+            placeholder="Name (e.g. Reuters)"
+            value={newFeedName}
+            onChange={(e) => setNewFeedName(e.target.value)}
+            className="w-40 rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
+          />
+          <input
+            type="url"
+            placeholder="https://example.com/rss.xml"
+            value={newFeedUrl}
+            onChange={(e) => setNewFeedUrl(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && addFeed()}
+            className="flex-1 rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
+          />
+          <button
+            onClick={addFeed}
+            disabled={!newFeedName.trim() || !newFeedUrl.startsWith("http")}
+            className="rounded bg-zinc-700 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-600 disabled:opacity-40"
+          >
+            Add
+          </button>
+        </div>
+
+        {/* Feed list */}
+        <div className="max-h-96 overflow-y-auto rounded-lg border border-zinc-800 divide-y divide-zinc-800">
+          {rssFeeds.length === 0 && (
+            <p className="px-4 py-4 text-xs text-zinc-600">No feeds configured.</p>
+          )}
+          {rssFeeds.map((feed, i) => (
+            <div key={i} className="flex items-center gap-3 px-3 py-2 hover:bg-zinc-900/60">
+              <span className="w-44 shrink-0 text-xs font-medium text-zinc-300 truncate" title={feed.name}>
+                {feed.name}
+              </span>
+              <span className="flex-1 truncate text-xs text-zinc-500" title={feed.url}>
+                {feed.url}
+              </span>
+              <button
+                onClick={() => removeFeed(i)}
+                className="shrink-0 text-xs text-zinc-700 hover:text-red-400 transition-colors"
+                title="Remove feed"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
         </div>
       </section>
 
@@ -360,6 +485,120 @@ export default function SettingsPage() {
           AI Connection Test
         </h2>
         <AITestPanel settings={settings} />
+      </section>
+
+      {/* ── Embedding / Semantic Search ─────────────────────────────────── */}
+      <section>
+        <h2 className="mb-1 text-sm font-medium text-zinc-400 uppercase tracking-wider">
+          Embedding (Semantic Search + Chat)
+        </h2>
+        <p className="mb-3 text-xs text-zinc-600">
+          Embeds stories as vectors for semantic retrieval in the Chat page. Ollama runs locally (free, recommended). API providers use your existing keys.
+        </p>
+        <div className="rounded-lg bg-zinc-900 px-4 py-4 space-y-4">
+          {/* Health status */}
+          {embedHealth && embedProvider !== "none" && (
+            <div className={`flex items-center gap-2 text-xs rounded px-3 py-2 ${
+              embedHealth.ollama_healthy
+                ? "bg-green-950/40 text-green-400"
+                : "bg-red-950/40 text-red-400"
+            }`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${embedHealth.ollama_healthy ? "bg-green-400" : "bg-red-400"}`} />
+              {embedHealth.ollama_healthy
+                ? `Connected · ${embedHealth.embedded_count}/${embedHealth.total_stories} stories embedded (${embedHealth.coverage_pct}%)`
+                : embedHealth.ollama_detail}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-end gap-4">
+            {/* Provider */}
+            <div className="space-y-1">
+              <label className="block text-xs text-zinc-400">Provider</label>
+              <select
+                value={embedProvider}
+                onChange={e => {
+                  setEmbedProvider(e.target.value);
+                  if (e.target.value === "ollama") setEmbedModel("nomic-embed-text");
+                  else if (e.target.value === "gemini") setEmbedModel("text-embedding-004");
+                  else if (e.target.value === "openai") setEmbedModel("text-embedding-3-small");
+                }}
+                className="rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
+              >
+                <option value="none">Disabled</option>
+                <option value="ollama">Ollama (local)</option>
+                <option value="gemini">Gemini API</option>
+                <option value="openai">OpenAI API</option>
+              </select>
+            </div>
+
+            {/* Model */}
+            <div className="space-y-1 flex-1 min-w-48">
+              <label className="block text-xs text-zinc-400">Model</label>
+              <input
+                type="text"
+                value={embedModel}
+                onChange={e => setEmbedModel(e.target.value)}
+                disabled={embedProvider === "none"}
+                className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600 disabled:opacity-40"
+              />
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => void saveEmbeddingSettings()}
+                disabled={embedStatus === "saving"}
+                className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
+              >
+                Save
+              </button>
+              <SaveStatus status={embedStatus} />
+            </div>
+          </div>
+
+          {/* Ollama URL */}
+          {embedProvider === "ollama" && (
+            <div className="space-y-1">
+              <label className="block text-xs text-zinc-400">Ollama base URL</label>
+              <input
+                type="text"
+                value={ollamaBaseUrl}
+                onChange={e => setOllamaBaseUrl(e.target.value)}
+                className="w-full max-w-sm rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
+              />
+              <p className="text-xs text-zinc-600">
+                Default is <code className="text-zinc-500">http://localhost:11434</code>.
+                Run <code className="text-zinc-500">ollama pull nomic-embed-text</code> to get the model.
+              </p>
+            </div>
+          )}
+
+          {embedProvider === "gemini" && (
+            <p className="text-xs text-zinc-600">Uses <code className="text-zinc-500">GEMINI_API_KEY</code> from backend/.env. ~$0.00002 per story.</p>
+          )}
+          {embedProvider === "openai" && (
+            <p className="text-xs text-zinc-600">Uses <code className="text-zinc-500">OPENAI_API_KEY</code> from backend/.env.</p>
+          )}
+
+          {/* Backfill */}
+          {embedProvider !== "none" && embedHealth && embedHealth.total_stories > 0 && embedHealth.coverage_pct < 100 && (
+            <div className="border-t border-zinc-800 pt-3 flex items-center gap-3">
+              <span className="text-xs text-zinc-500">
+                {embedHealth.embedded_count}/{embedHealth.total_stories} stories embedded
+              </span>
+              <button
+                onClick={async () => {
+                  const r = await fetch("/api/chat/backfill", { method: "POST" });
+                  const d = await r.json() as { message?: string };
+                  alert(d.message ?? "Backfill queued.");
+                  setTimeout(() => fetch("/api/chat/status").then(r => r.json()).then(setEmbedHealth).catch(() => undefined), 3000);
+                }}
+                className="rounded bg-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-600"
+              >
+                Backfill missing →
+              </button>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* ── Slack Alerts ────────────────────────────────────────────────── */}

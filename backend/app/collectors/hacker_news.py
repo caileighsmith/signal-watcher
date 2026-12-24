@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from ..collectors.base import SourceHealth
+from ..collectors.rss_news import _is_too_old
 from ..models import RawItem, WatchlistEntry
 from ..pipeline import Pipeline
 from ..repository import Repository
@@ -78,6 +79,9 @@ def _hit_to_raw(hit: dict[str, Any]) -> RawItem | None:
 
     # External URL if available; fall back to HN discussion page for self-posts
     url = hit.get("url") or f"https://news.ycombinator.com/item?id={object_id}"
+    published_at = hit.get("created_at")
+    if _is_too_old(published_at):
+        return None
 
     return RawItem(
         source=SOURCE_ID,
@@ -86,5 +90,5 @@ def _hit_to_raw(hit: dict[str, Any]) -> RawItem | None:
         text=None,
         url=url,
         author=hit.get("author"),
-        published_at=hit.get("created_at"),
+        published_at=published_at,
     )

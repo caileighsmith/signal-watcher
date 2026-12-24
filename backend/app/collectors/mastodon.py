@@ -18,11 +18,29 @@ SOURCE_ID = "mastodon"
 SOURCE_DISPLAY = "Mastodon"
 DEFAULT_POLL_INTERVAL = 60
 DEFAULT_TIMEOUT = 15.0
-PUBLIC_TIMELINE_URL = "https://mastodon.social/api/v1/timelines/public?limit=40"
+MAX_HASHTAGS = 30  # cap per poll cycle to avoid hammering the instance
+TAG_LIMIT = 20     # posts per hashtag request
 
 
 def _strip_html(text: str) -> str:
     return re.sub(r"<[^>]+>", " ", text).strip()
+
+
+def _keywords_to_hashtags(entries: list[Any]) -> list[str]:
+    """Derive unique hashtag-safe strings from watchlist names + keywords."""
+    seen: set[str] = set()
+    tags: list[str] = []
+    for entry in entries:
+        candidates = [entry.name, *entry.keywords]
+        for kw in candidates:
+            # hashtags are alphanumeric only, case-insensitive
+            tag = re.sub(r"[^a-z0-9]", "", kw.lower())
+            if tag and tag not in seen:
+                seen.add(tag)
+                tags.append(tag)
+            if len(tags) >= MAX_HASHTAGS:
+                return tags
+    return tags
 
 
 class MastodonCollector:
@@ -50,19 +68,39 @@ class MastodonCollector:
                 await asyncio.sleep(self._health.poll_interval or poll_interval)
 
     async def _fetch(self, client: httpx.AsyncClient, entries: list[Any]) -> int:
-        response = await client.get(PUBLIC_TIMELINE_URL)
-        response.raise_for_status()
-        posts = response.json()
+        if not entries:
+            return 0
+
+        tags = _keywords_to_hashtags(entries)
+        if not tags:
+            return 0
+
+        seen_urls: set[str] = set()
         count = 0
-        for post in posts:
-            raw = _post_to_raw(post)
-            if raw is None:
+
+        for tag in tags:
+            url = f"https://mastodon.social/api/v1/timelines/tag/{tag}?limit={TAG_LIMIT}"
+            try:
+                response = await client.get(url)
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                log.debug("mastodon tag %r: %s", tag, exc)
                 continue
-            if not find_matching_entry_ids(raw.title, raw.text, entries):
-                continue
-            await self._pipeline.ingest(raw)
-            count += 1
-        log.debug("mastodon: fetched %d matching items from %d posts", count, len(posts))
+
+            for post in response.json():
+                raw = _post_to_raw(post)
+                if raw is None or raw.url in seen_urls:
+                    continue
+                seen_urls.add(raw.url)
+                if not find_matching_entry_ids(raw.title, raw.text, entries):
+                    continue
+                await self._pipeline.ingest(raw)
+                count += 1
+
+            # gentle rate limiting between hashtag requests
+            await asyncio.sleep(0.5)
+
+        log.debug("mastodon: %d matching items across %d hashtags", count, len(tags))
         return count
 
 

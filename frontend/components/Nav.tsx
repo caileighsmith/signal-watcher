@@ -7,6 +7,7 @@ const LINKS = [
   { href: "/", label: "Live Feed" },
   { href: "/search", label: "Search" },
   { href: "/watchlist", label: "Watchlist" },
+  { href: "/chat", label: "Chat" },
   { href: "/digest", label: "Digest" },
   { href: "/sources", label: "Sources" },
   { href: "/settings", label: "Settings" },

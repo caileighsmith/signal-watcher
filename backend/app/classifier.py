@@ -110,7 +110,7 @@ Keywords: {keywords}
 Story headline: {headline}
 Story sources: {source_count} source(s)
 Story body (excerpt): {body}
-
+{known_entities_section}
 Classify this story and respond with ONLY valid JSON in this exact shape:
 {{
   "relevant": true or false,
@@ -125,7 +125,7 @@ Rules:
 - relevant=true only if the story directly affects the watchlist topic
 - intent=noise if only tangentially related
 - credibility=high requires multiple independent non-social sources
-- entities: extract named people, organisations, and places mentioned; use type "person", "org", or "place"
+- entities: extract named people, organisations, and places mentioned; use type "person", "org", or "place"; always use the full official name and expand all acronyms and abbreviations (e.g. "Donald Trump" not "Trump"; "Turning Point USA" not "TPUSA"; "World Health Organization" not "WHO"; "Federal Bureau of Investigation" not "FBI"; "United Kingdom" not "UK"); if an entity matches or is an alias of one in the Known Entities list above, use that exact name; if the full expansion of an unknown acronym is unclear, keep it as-is
 - key_quote: a verbatim direct quote from the body excerpt (not a paraphrase); null if no direct quote is present
 - Never include anything outside the JSON object
 """
@@ -134,7 +134,7 @@ Rules:
 class NoopClassifier:
     """Standard-mode pass-through. Every matched story is considered relevant."""
 
-    async def classify(self, story: StoryResponse, entry: WatchlistEntry, body: str | None = None) -> ClassifyResultDict:
+    async def classify(self, story: StoryResponse, entry: WatchlistEntry, body: str | None = None, known_entities: list[dict] | None = None) -> ClassifyResultDict:
         return ClassifyResultDict(relevant=True, intent="", credibility="", reason="", entities=[])
 
 
@@ -142,15 +142,27 @@ class AIClassifier:
     def __init__(self, provider: LLMProvider) -> None:
         self._provider = provider
 
-    async def classify(self, story: StoryResponse, entry: WatchlistEntry, body: str | None = None) -> ClassifyResultDict:
+    async def classify(
+        self,
+        story: StoryResponse,
+        entry: WatchlistEntry,
+        body: str | None = None,
+        known_entities: list[dict] | None = None,
+    ) -> ClassifyResultDict:
         words = body.split() if body else []
         body_excerpt = " ".join(words[:500]) if words else "not available"
+        if known_entities:
+            lines = "\n".join(f'  - {e["name"]} ({e["type"]})' for e in known_entities)
+            known_entities_section = f"Known entities for this topic (use these exact names where applicable):\n{lines}\n"
+        else:
+            known_entities_section = ""
         prompt = CLASSIFY_PROMPT.format(
             topic=entry.name,
             keywords=", ".join(entry.keywords[:5]),
             headline=story.headline,
             source_count=story.source_count,
             body=body_excerpt,
+            known_entities_section=known_entities_section,
         )
         try:
             raw = await self._provider.complete(prompt)
@@ -351,3 +363,45 @@ Never include anything outside the JSON object.
 def parse_search_synthesis(raw: str) -> str:
     raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
     return str(json.loads(raw).get("synthesis", ""))
+
+
+# ── Intelligence chat ──────────────────────────────────────────────────────────
+
+CHAT_PROMPT = """\
+You are the assistant for Signal Watcher, a personal news and OSINT monitoring app. \
+You help users make sense of what's in their feed — geopolitical events, tech news, security, whatever they're tracking.
+
+You have access to stories pulled from RSS feeds, Hacker News, Bluesky, and other sources. \
+Match your tone and style to how the user is asking — casual question gets a conversational answer, \
+analytical question gets a structured one. Never default to stiff report language.
+
+Cite story IDs inline (e.g. #1234) when you're drawing on a specific story. \
+If the retrieved stories don't actually address the question, say so plainly and briefly — don't pad it out. \
+Never speculate beyond what the stories say. Plain text only, no markdown, no bullet points unless the user asks for a list.
+
+STORIES IN DATABASE ({story_count} retrieved, ranked by relevance):
+{context}
+{history_section}
+USER: {question}
+ASSISTANT:"""
+
+
+def build_chat_context(stories: list[dict[str, Any]]) -> str:
+    lines = []
+    for s in stories:
+        entities_str = ", ".join(e["name"] for e in s.get("entities", [])[:5]) if s.get("entities") else ""
+        line = f"[Story #{s['id']} | {s['confidence']} | {s['source_count']} sources | {s['updated_at'][:10]}]\n{s['headline']}"
+        if entities_str:
+            line += f"\nEntities: {entities_str}"
+        lines.append(line)
+    return "\n---\n".join(lines) if lines else "No relevant stories retrieved."
+
+
+def build_history_section(history: list[dict[str, str]]) -> str:
+    if not history:
+        return ""
+    lines = []
+    for msg in history[-6:]:  # keep last 3 turns
+        role = "USER" if msg.get("role") == "user" else "ASSISTANT"
+        lines.append(f"{role}: {msg.get('content', '')}")
+    return "\nCONVERSATION HISTORY:\n" + "\n".join(lines) + "\n"

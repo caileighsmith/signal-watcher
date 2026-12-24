@@ -15,6 +15,87 @@ import {
 
 const PAGE_SIZE = 50;
 
+function SocialCard({ story }: { story: StoryResponse }) {
+  const [expanded, setExpanded] = useState(false);
+  const [items, setItems] = useState<import("@/lib/types").ItemResponse[] | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function toggle() {
+    if (!expanded && !items) {
+      setLoading(true);
+      try {
+        const d = await api.stories.get(story.id);
+        setItems(d.items);
+      } finally {
+        setLoading(false);
+      }
+    }
+    setExpanded((v) => !v);
+  }
+
+  const ago = (() => {
+    const diff = Date.now() - new Date(story.updated_at).getTime();
+    const m = Math.floor(diff / 60_000);
+    if (m < 1) return "just now";
+    if (m < 60) return `${m}m ago`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `${h}h ago`;
+    return `${Math.floor(h / 24)}d ago`;
+  })();
+
+  return (
+    <div className="rounded-lg border border-zinc-800/60 bg-zinc-900/60">
+      <button
+        onClick={toggle}
+        className="flex w-full items-start gap-3 px-3 py-2.5 text-left"
+      >
+        <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-sky-500/15 text-xs font-semibold text-sky-400">
+          {story.source_count}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm text-zinc-200">{story.headline}</p>
+          <p className="mt-0.5 text-xs text-zinc-500">
+            {story.source_count} post{story.source_count !== 1 ? "s" : ""} · no news corroboration · {ago}
+          </p>
+        </div>
+        <span className="mt-0.5 shrink-0 text-xs text-zinc-600">{expanded ? "▲" : "▼"}</span>
+      </button>
+
+      {expanded && (
+        <div className="border-t border-zinc-800 px-3 pb-3 pt-2 space-y-2">
+          {loading && <p className="text-xs text-zinc-500">Loading…</p>}
+          {items && items.map((item) => (
+            <div key={item.id} className="text-xs">
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-zinc-300 hover:text-white leading-snug"
+              >
+                {item.title}
+              </a>
+              <div className="mt-0.5 flex flex-wrap gap-2 text-zinc-500">
+                <span>{item.source_name}</span>
+                {item.author && <span>@{item.author}</span>}
+                {item.published_at && (
+                  <span>{(() => {
+                    const diff = Date.now() - new Date(item.published_at).getTime();
+                    const m = Math.floor(diff / 60_000);
+                    if (m < 1) return "just now";
+                    if (m < 60) return `${m}m ago`;
+                    const h = Math.floor(m / 60);
+                    return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
+                  })()}</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const CONFIDENCE_OPTIONS = [
   { value: "", label: "All confidence" },
   { value: "unconfirmed", label: "Unconfirmed" },
@@ -58,6 +139,11 @@ export default function LiveFeedPage() {
   );
   const [filterWatchlistId, setFilterWatchlistId] = useState(() =>
     typeof window !== "undefined" ? (localStorage.getItem("sw_filter_watchlist") ?? "") : ""
+  );
+  const [feedMode, setFeedMode] = useState<"news" | "social">(() =>
+    typeof window !== "undefined"
+      ? ((localStorage.getItem("sw_feed_mode") ?? "news") as "news" | "social")
+      : "news"
   );
 
   // Notifications
@@ -103,7 +189,7 @@ export default function LiveFeedPage() {
     let cancelled = false;
     filterRef.current = { confidence: filterConfidence, watchlistId: filterWatchlistId };
 
-    const params: Record<string, string> = { limit: String(PAGE_SIZE) };
+    const params: Record<string, string> = { limit: String(PAGE_SIZE), story_type: feedMode };
     if (filterConfidence) params.confidence = filterConfidence;
     if (filterWatchlistId) params.watchlist_id = filterWatchlistId;
 
@@ -127,7 +213,7 @@ export default function LiveFeedPage() {
     return () => {
       cancelled = true;
     };
-  }, [filterConfidence, filterWatchlistId]);
+  }, [filterConfidence, filterWatchlistId, feedMode]);
 
   async function fetchTemperature() {
     try {
@@ -177,6 +263,7 @@ export default function LiveFeedPage() {
       }
 
       const { confidence, watchlistId } = filterRef.current;
+      if (story.story_type !== feedMode) return;
       if (confidence && story.confidence !== confidence) return;
       if (watchlistId && !story.matched_watchlist_ids.includes(Number(watchlistId))) return;
 
@@ -229,6 +316,7 @@ export default function LiveFeedPage() {
     const params: Record<string, string> = {
       limit: String(PAGE_SIZE),
       until: cursorRef.current,
+      story_type: feedMode,
     };
     if (filterConfidence) params.confidence = filterConfidence;
     if (filterWatchlistId) params.watchlist_id = filterWatchlistId;
@@ -259,6 +347,26 @@ export default function LiveFeedPage() {
         <span className="text-xs text-zinc-500">
           {stories.length} stor{stories.length !== 1 ? "ies" : "y"}
         </span>
+
+        {/* News / Social toggle */}
+        <div className="flex rounded bg-zinc-800 p-0.5 text-xs">
+          {(["news", "social"] as const).map((mode) => (
+            <button
+              key={mode}
+              onClick={() => {
+                setFeedMode(mode);
+                localStorage.setItem("sw_feed_mode", mode);
+              }}
+              className={`rounded px-3 py-1 font-medium transition-colors ${
+                feedMode === mode
+                  ? "bg-zinc-600 text-zinc-100"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+            >
+              {mode === "news" ? "News" : "Social"}
+            </button>
+          ))}
+        </div>
 
         <button
           onClick={() => setShowExportModal(true)}
@@ -386,17 +494,31 @@ export default function LiveFeedPage() {
 
       {stories.length === 0 && !error && (
         <p className="text-sm text-zinc-500">
-          No stories yet. Start the backend and wait for items to arrive, or run{" "}
-          <code className="rounded bg-zinc-800 px-1 py-0.5 text-xs">make demo</code>{" "}
-          to inject fixture items.
+          {feedMode === "social"
+            ? "No social signals yet — Bluesky and Mastodon posts matching your watchlist will appear here."
+            : "No stories yet. Start the backend and wait for items to arrive, or run "}
+          {feedMode === "news" && (
+            <code className="rounded bg-zinc-800 px-1 py-0.5 text-xs">make demo</code>
+          )}
+          {feedMode === "news" && " to inject fixture items."}
         </p>
       )}
 
-      <div className="space-y-3">
-        {stories.map((story) => (
-          <StoryCard key={story.id} story={story} watchlistNames={watchlistNames} />
-        ))}
-      </div>
+      {feedMode === "news" && (
+        <div className="space-y-3">
+          {stories.map((story) => (
+            <StoryCard key={story.id} story={story} watchlistNames={watchlistNames} />
+          ))}
+        </div>
+      )}
+
+      {feedMode === "social" && stories.length > 0 && (
+        <div className="space-y-1.5">
+          {stories.map((story) => (
+            <SocialCard key={story.id} story={story} />
+          ))}
+        </div>
+      )}
 
       {hasMore && (
         <div className="mt-6 flex justify-center">

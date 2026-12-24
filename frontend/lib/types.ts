@@ -54,6 +54,8 @@ export interface StoryResponse {
   headline: string;
   source_count: number;
   confidence: "unconfirmed" | "multiple" | "widely_reported";
+  story_type: "news" | "social";
+  social_count: number;
   first_seen_at: string;
   updated_at: string;
   matched_watchlist_ids: number[];

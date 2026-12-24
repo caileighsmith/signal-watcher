@@ -12,6 +12,7 @@ dependencies = [
     "sse-starlette>=2.1",
     "pydantic>=2.10",
     "pydantic-settings>=2.6",
+    "sqlite-vec>=0.1.6",
 ]
 
 [dependency-groups]

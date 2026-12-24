@@ -22,6 +22,7 @@ class Config(BaseSettings):
     slack_silence_webhook_url: str = ""
     admin_password: str = ""
     db_path: str = str(Path(__file__).parent.parent / "data" / "signal_watcher.db")
+    ollama_base_url: str = "http://host.docker.internal:11434"
 
     @property
     def admin_configured(self) -> bool:
