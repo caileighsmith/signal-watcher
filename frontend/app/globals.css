@@ -2,10 +2,232 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ── Design tokens ─────────────────────────────────────────────── */
 :root {
   color-scheme: dark;
+
+  /* Surfaces */
+  --ground:       #14181b;
+  --plane:        #1d2125;
+  --plane-raised: #272c31;
+  --plane-sunk:   #15181b;
+
+  /* Lines & text */
+  --line:         #ffffff17;
+  --border:       #7a838b;
+  --ink:          #f4f6f7;
+  --ink-muted:    #b9c1c7;
+
+  /* Actions */
+  --accent:       #2f69e4;
+  --accent-ink:   #9dc0ff;
+  --focus:        #a9c8ff;
+  --danger-fill:  #c93443;
+  --danger-text:  #ffa3aa;
+
+  /* Confidence */
+  --conf-widely-bg:   #a5c5c9;
+  --conf-widely-ink:  #14191c;
+  --conf-multi-bg:    #40595a;
+  --conf-multi-ink:   #f4f6f7;
+
+  /* Heatmap */
+  --heat-0:   #15181b;
+  --heat-1:   #283d43;
+  --heat-10:  #40595a;
+  --heat-100: #7fa3a8;
+  --heat-400: #cbe0de;
+
+  /* Graph */
+  --graph-people: #a5c5c9;
+  --graph-places: #e2d3b4;
+  --graph-org-bg: #17242a;
+  --graph-org-ring: #a5c5c9;
+
+  /* Glass */
+  --glass-fill:     #171b1fc4;
+  --glass-selected: #ffffff26;
+
+  /* Radii */
+  --r-field: 10px;
+  --r-plane: 18px;
+  --r-panel: 26px;
+  --r-pill:  9999px;
+
+  /* Contour background */
+  --contour-bg: #283d43;
 }
 
+/* ── Base ──────────────────────────────────────────────────────── */
 body {
-  @apply bg-zinc-950 text-zinc-100 antialiased;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter,
+    system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: var(--accent-ink);
+}
+a:hover {
+  color: var(--ink);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  letter-spacing: inherit;
+}
+button {
+  cursor: pointer;
+}
+
+/* Focus ring — 2 px outside, using the focus token */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ── Glass ─────────────────────────────────────────────────────── */
+.glass {
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  border: 1px solid #ffffff24;
+  border-top-color: #ffffffa6;
+  box-shadow:
+    0 2px 6px #00000040,
+    0 16px 40px -10px #00000099,
+    inset 0 1px 1px #ffffff3d,
+    inset 0 0 14px -3px #ffffff2e;
+}
+
+/* Respect reduced-transparency: fall back to a solid dark surface */
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--plane);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--border);
+    box-shadow: none;
+  }
+}
+
+/* ── Shared button primitives ───────────────────────────────────── */
+.btn-accent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 500;
+  text-decoration: none;
+  transition: opacity 0.15s;
+}
+.btn-accent:hover {
+  opacity: 0.9;
+  color: #ffffff;
+}
+.btn-accent:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 0.15s;
+}
+.btn-ghost:hover {
+  border-color: var(--ink);
+}
+.btn-ghost:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ── Field ─────────────────────────────────────────────────────── */
+.field {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-field);
+  background: var(--plane-sunk);
+  color: var(--ink);
+}
+.field::placeholder {
+  color: var(--ink-muted);
+}
+
+/* ── Segmented control ─────────────────────────────────────────── */
+.segmented {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--r-pill);
+}
+.segmented button {
+  flex: 1;
+  height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 500;
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--glass-selected);
+}
+
+/* ── Feed table ────────────────────────────────────────────────── */
+.feed-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: clip;
+  width: 100%;
+  min-width: 640px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.feed-table tbody tr:last-child td,
+.feed-table tbody tr:last-child th {
+  border-bottom: 0;
+}
+.feed-table tbody tr:hover th,
+.feed-table tbody tr:hover td {
+  background-color: var(--plane-raised);
+}
+
+/* ── Reduced-motion ────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

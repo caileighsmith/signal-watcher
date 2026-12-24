@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Nav } from "@/components/Nav";
+import { ContourBg } from "@/components/ContourBg";
 import { Providers } from "@/components/Providers";
 
 export const metadata: Metadata = {
@@ -17,12 +18,22 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <meta name="apple-mobile-web-app-title" content="Signal" />
         <link rel="apple-touch-icon" href="/signal-watcher-192.png" />
-        <meta name="theme-color" content="#18181b" />
+        <meta name="theme-color" content="#283d43" />
       </head>
-      <body className="min-h-screen bg-zinc-950">
+      <body style={{ background: "var(--contour-bg)", margin: 0 }}>
         <Providers>
-          <Nav />
-          <main className="mx-auto max-w-5xl px-4 py-6">{children}</main>
+          {/* Full-bleed topographic background */}
+          <ContourBg />
+
+          {/* Page content sits above the SVG */}
+          <div
+            className="relative flex min-h-screen flex-col"
+            style={{ padding: 20, zIndex: 1 }}
+          >
+            <Nav />
+            {/* Each page controls its own max-width and inner layout */}
+            <main className="pb-24 md:pb-0">{children}</main>
+          </div>
         </Providers>
       </body>
     </html>
