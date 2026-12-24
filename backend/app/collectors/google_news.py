@@ -8,7 +8,7 @@ import feedparser
 import httpx
 
 from ..collectors.base import SourceHealth
-from ..collectors.rss_news import _parse_pub_date
+from ..collectors.rss_news import _is_too_old, _parse_pub_date
 from ..models import RawItem, WatchlistEntry
 from ..pipeline import Pipeline
 from ..repository import Repository
@@ -92,6 +92,15 @@ class GoogleNewsCollector:
         return count
 
 
+def _extract_publisher(title: str) -> tuple[str, str]:
+    """Split 'Headline text - Publisher Name' into (headline, publisher).
+    Returns (original_title, SOURCE_DISPLAY) if the pattern isn't found."""
+    idx = title.rfind(" - ")
+    if idx > 0:
+        return title[:idx].strip(), title[idx + 3:].strip()
+    return title, SOURCE_DISPLAY
+
+
 def _entry_to_raw_google(entry: Any) -> RawItem | None:
     link = getattr(entry, "link", None) or getattr(entry, "id", None)
     title = getattr(entry, "title", None)
@@ -108,12 +117,16 @@ def _entry_to_raw_google(entry: Any) -> RawItem | None:
     stripped = re.sub(r"<[^>]+>", " ", body_html).strip()
     words = stripped.split()
     text = " ".join(words[:500]) if words else None
+    pub = _parse_pub_date(entry)
+    if _is_too_old(pub):
+        return None
+    clean_title, publisher = _extract_publisher(title.strip())
     return RawItem(
         source=SOURCE_ID,
-        source_name=SOURCE_DISPLAY,
-        title=title.strip(),
+        source_name=publisher,
+        title=clean_title,
         text=text,
         url=link.strip(),
         author=getattr(entry, "author", None),
-        published_at=_parse_pub_date(entry),
+        published_at=pub,
     )

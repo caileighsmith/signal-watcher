@@ -1,9 +1,13 @@
+import logging
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 17
+log = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 20
 
 _conn: sqlite3.Connection | None = None
+_vec_available: bool = False
 
 
 def get_db() -> sqlite3.Connection:
@@ -12,11 +16,28 @@ def get_db() -> sqlite3.Connection:
     return _conn
 
 
+def is_vec_available() -> bool:
+    return _vec_available
+
+
 def init_db(db_path: str) -> sqlite3.Connection:
-    global _conn
+    global _conn, _vec_available
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+
+    # Attempt to load sqlite-vec for semantic search (optional — graceful degradation)
+    try:
+        import sqlite_vec  # type: ignore[import]
+        conn.enable_load_extension(True)
+        sqlite_vec.load(conn)
+        conn.enable_load_extension(False)
+        _vec_available = True
+        log.info("sqlite-vec extension loaded — semantic search enabled")
+    except Exception as exc:
+        _vec_available = False
+        log.warning("sqlite-vec not available (%s) — semantic search disabled, FTS fallback active", exc)
+
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     _create_schema(conn)
@@ -48,6 +69,8 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             headline         TEXT    NOT NULL,
             source_count     INTEGER NOT NULL DEFAULT 1,
             confidence       TEXT    NOT NULL DEFAULT 'unconfirmed',
+            story_type       TEXT    NOT NULL DEFAULT 'news',
+            social_count     INTEGER NOT NULL DEFAULT 0,
             first_seen_at    TEXT    NOT NULL,
             updated_at       TEXT    NOT NULL,
             matched_watchlist_ids TEXT NOT NULL DEFAULT '[]',
@@ -130,6 +153,35 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             content='items',
             content_rowid='rowid'
         );
+
+        CREATE TABLE IF NOT EXISTS story_embeddings (
+            story_id    INTEGER PRIMARY KEY REFERENCES stories(id) ON DELETE CASCADE,
+            embedding   BLOB    NOT NULL,
+            model       TEXT    NOT NULL,
+            dim         INTEGER NOT NULL,
+            embedded_at TEXT    NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS chat_sessions (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            title      TEXT    NOT NULL DEFAULT 'New conversation',
+            created_at TEXT    NOT NULL,
+            updated_at TEXT    NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated_at ON chat_sessions(updated_at);
+
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id       INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+            role             TEXT    NOT NULL,
+            content          TEXT    NOT NULL,
+            sources          TEXT    NOT NULL DEFAULT '[]',
+            retrieval_method TEXT    NOT NULL DEFAULT '',
+            created_at       TEXT    NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_chat_messages_session_id ON chat_messages(session_id);
     """)
     # Seed version if table is empty
     cur = conn.execute("SELECT COUNT(*) FROM schema_version")
@@ -368,6 +420,67 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 17")
         conn.commit()
         version = 17
+
+    if version < 18:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(stories)").fetchall()}
+        if "story_type" not in existing:
+            conn.execute(
+                "ALTER TABLE stories ADD COLUMN story_type TEXT NOT NULL DEFAULT 'news'"
+            )
+        if "social_count" not in existing:
+            conn.execute(
+                "ALTER TABLE stories ADD COLUMN social_count INTEGER NOT NULL DEFAULT 0"
+            )
+        # Back-fill: stories whose only sources are social → mark as social
+        conn.execute("""
+            UPDATE stories SET story_type = 'social'
+            WHERE id NOT IN (
+                SELECT DISTINCT story_id FROM items
+                WHERE source NOT IN ('bluesky', 'mastodon', 'wikipedia')
+                  AND story_id IS NOT NULL
+            )
+        """)
+        conn.execute("UPDATE schema_version SET version = 18")
+        conn.commit()
+        version = 18
+
+    if version < 19:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS story_embeddings (
+                story_id    INTEGER PRIMARY KEY REFERENCES stories(id) ON DELETE CASCADE,
+                embedding   BLOB    NOT NULL,
+                model       TEXT    NOT NULL,
+                dim         INTEGER NOT NULL,
+                embedded_at TEXT    NOT NULL
+            )
+        """)
+        conn.execute("UPDATE schema_version SET version = 19")
+        conn.commit()
+        version = 19
+
+    if version < 20:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                title      TEXT    NOT NULL DEFAULT 'New conversation',
+                created_at TEXT    NOT NULL,
+                updated_at TEXT    NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated_at ON chat_sessions(updated_at);
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id       INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+                role             TEXT    NOT NULL,
+                content          TEXT    NOT NULL,
+                sources          TEXT    NOT NULL DEFAULT '[]',
+                retrieval_method TEXT    NOT NULL DEFAULT '',
+                created_at       TEXT    NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_session_id ON chat_messages(session_id);
+        """)
+        conn.execute("UPDATE schema_version SET version = 20")
+        conn.commit()
+        version = 20
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

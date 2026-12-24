@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
+import { useRouter } from "next/navigation";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -506,6 +507,81 @@ function OperationsSection() {
   );
 }
 
+// ── Wipe Section ─────────────────────────────────────────────────────────────
+
+function WipeSection() {
+  const [confirm, setConfirm] = useState("");
+  const [state, setState] = useState<"idle" | "loading" | "done">("idle");
+  const [error, setError] = useState("");
+  const router = useRouter();
+
+  const ready = confirm === "DELETE";
+
+  async function wipe() {
+    if (!ready) return;
+    setState("loading");
+    setError("");
+    try {
+      await adminFetch<{ ok: boolean }>("/api/admin/wipe", {
+        method: "POST",
+        body: JSON.stringify({ confirm: "DELETE" }),
+      });
+      setState("done");
+      // clear local admin token too — fresh start
+      localStorage.removeItem(TOKEN_KEY);
+      setTimeout(() => router.push("/"), 3000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Wipe failed");
+      setState("idle");
+    }
+  }
+
+  if (state === "done") {
+    return (
+      <div className="rounded-lg border border-red-900/40 bg-red-950/20 p-6 text-center">
+        <p className="text-sm font-medium text-red-400">All data wiped.</p>
+        <p className="mt-1 text-xs text-zinc-500">Redirecting to home in 3 seconds…</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-lg border border-red-900/50 bg-red-950/10 p-5 space-y-4">
+      <div>
+        <p className="text-sm font-medium text-red-400">Full wipe — no recovery</p>
+        <p className="mt-1 text-xs text-zinc-500 leading-relaxed">
+          Permanently deletes all stories, items, watchlists, settings, webhooks, cached enrichments,
+          and collected intelligence. The database is vacuumed after deletion. There is no undo.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <label className="text-xs text-zinc-500">
+          Type <span className="font-mono text-red-400">DELETE</span> to unlock
+        </label>
+        <input
+          type="text"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          placeholder="DELETE"
+          autoComplete="off"
+          className="block w-full max-w-xs rounded bg-zinc-900 border border-zinc-700 px-3 py-1.5 font-mono text-sm text-zinc-200 outline-none focus:border-red-700 focus:ring-1 focus:ring-red-700/50"
+        />
+      </div>
+
+      <button
+        onClick={() => void wipe()}
+        disabled={!ready || state === "loading"}
+        className="rounded bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-600 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+      >
+        {state === "loading" ? "Wiping…" : "Wipe everything"}
+      </button>
+
+      {error && <p className="text-xs text-red-400">{error}</p>}
+    </div>
+  );
+}
+
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function AdminPage() {
@@ -580,6 +656,14 @@ export default function AdminPage() {
       <section>
         <SectionHeading>Operations</SectionHeading>
         <OperationsSection />
+      </section>
+
+      <section>
+        <div className="mb-3 flex items-center gap-3">
+          <span className="text-sm font-semibold text-red-500 uppercase tracking-wide">Danger Zone</span>
+          <div className="flex-1 border-t border-red-900/40" />
+        </div>
+        <WipeSection />
       </section>
     </div>
   );

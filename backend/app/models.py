@@ -89,6 +89,8 @@ class StoryResponse(BaseModel):
     is_embargo_release: bool = False
     source_diversity: float = 1.0
     tags: list[str] = []
+    story_type: str = "news"
+    social_count: int = 0
 
 
 class StoryWithItems(StoryResponse):
@@ -138,6 +140,10 @@ class AppSettings(BaseModel):
     webhook_threshold_intent: str = "breaking"
     digest_slack_time: str = ""
     digest_slack_channel: str = ""
+    # Embedding / semantic search
+    embedding_provider: str = "none"
+    embedding_model: str = "nomic-embed-text"
+    ollama_base_url: str = "http://host.docker.internal:11434"
 
     @field_validator("mode")
     @classmethod
@@ -151,6 +157,13 @@ class AppSettings(BaseModel):
     def valid_provider(cls, v: str) -> str:
         if v not in ("anthropic", "openai", "gemini"):
             raise ValueError("ai_provider must be 'anthropic', 'openai', or 'gemini'")
+        return v
+
+    @field_validator("embedding_provider")
+    @classmethod
+    def valid_embedding_provider(cls, v: str) -> str:
+        if v not in ("none", "ollama", "gemini", "openai"):
+            raise ValueError("embedding_provider must be 'none', 'ollama', 'gemini', or 'openai'")
         return v
 
 
@@ -292,3 +305,70 @@ class AdminAuthRequest(BaseModel):
 
 class WebhookUrlBody(BaseModel):
     url: str
+
+
+# ── Chat ────────────────────────────────────────────────────────────────────────
+
+class ChatMessage(BaseModel):
+    role: str  # "user" | "assistant"
+    content: str
+
+
+class ChatRequest(BaseModel):
+    message: str
+    history: list[ChatMessage] = []
+    watchlist_id: int | None = None
+    top_k: int = 5
+    session_id: int | None = None
+
+    @field_validator("history")
+    @classmethod
+    def cap_history(cls, v: list[ChatMessage]) -> list[ChatMessage]:
+        return v[-6:]
+
+
+class ChatSource(BaseModel):
+    id: int
+    headline: str
+    confidence: str
+    source_count: int
+    updated_at: str
+
+
+class ChatResponse(BaseModel):
+    reply: str
+    sources: list[ChatSource]
+    retrieval_method: str  # "semantic" | "fts"
+    story_count: int
+    session_id: int
+
+
+class ChatTitleUpdate(BaseModel):
+    title: str
+
+
+class ChatSessionSummary(BaseModel):
+    id: int
+    title: str
+    created_at: str
+    updated_at: str
+    message_count: int = 0
+
+
+class ChatSessionDetail(BaseModel):
+    id: int
+    title: str
+    created_at: str
+    updated_at: str
+    messages: list[dict]
+
+
+class EmbeddingStatusResponse(BaseModel):
+    provider: str
+    model: str
+    vec_available: bool
+    ollama_healthy: bool
+    ollama_detail: str
+    embedded_count: int
+    total_stories: int
+    coverage_pct: float

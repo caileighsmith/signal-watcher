@@ -294,7 +294,11 @@ export default function TimelinePage() {
         {hovered && (
           <div
             className="pointer-events-none absolute z-10 max-w-xs rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs shadow-lg"
-            style={{ left: hovered.x + 12, top: hovered.y - 8 }}
+            style={
+              hovered.x + 12 + 280 > svgW
+                ? { right: svgW - hovered.x + 12, top: hovered.y - 8 }
+                : { left: hovered.x + 12, top: hovered.y - 8 }
+            }
           >
             <p className="font-medium text-zinc-100">{hovered.story.headline}</p>
             <p className="mt-0.5 text-zinc-400">

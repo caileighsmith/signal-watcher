@@ -229,4 +229,6 @@ async def test_bluesky_plus_news_raises_confidence():
     ))
 
     story = repo.db.execute("SELECT confidence FROM stories").fetchone()
-    assert story["confidence"] == "multiple"
+    # Bluesky reposting a news article is amplification, not corroboration.
+    # Only non-social sources count toward confidence — 1 non-social → unconfirmed.
+    assert story["confidence"] == "unconfirmed"

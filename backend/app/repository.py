@@ -1,10 +1,19 @@
 import json
+import logging
+import struct
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict
 
-from .db.init import get_db
+from .db.init import get_db, is_vec_available
 from .models import AppSettings, ItemResponse, StoryResponse, StoryWithItems, WatchlistEntry
+
+log = logging.getLogger(__name__)
+
+# Sources excluded from confidence counting.
+# Social sources are amplifiers (reposts/reactions), aggregators re-link existing articles.
+# Neither counts as an independent corroborating publisher.
+NON_COUNTING_SOURCES = frozenset({"bluesky", "mastodon", "wikipedia"})
 
 # ── Default settings ───────────────────────────────────────────────────────────
 
@@ -16,15 +25,84 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ai_min_sources": 2,
     "prune_days": 14,
     "contact_email": "",
+    "embedding_provider": "none",
+    "embedding_model": "nomic-embed-text",
+    "ollama_base_url": "http://host.docker.internal:11434",
     "sources": {
         "rss_news": {
             "enabled": True,
             "poll_interval": 300,
             "feeds": [
+                # Global wire / broadcast
                 {"name": "BBC World", "url": "http://feeds.bbci.co.uk/news/world/rss.xml"},
+                {"name": "BBC Top Stories", "url": "https://feeds.bbci.co.uk/news/rss.xml"},
                 {"name": "The Guardian", "url": "https://www.theguardian.com/world/rss"},
                 {"name": "Al Jazeera", "url": "https://www.aljazeera.com/xml/rss/all.xml"},
                 {"name": "NPR News", "url": "https://feeds.npr.org/1001/rss.xml"},
+                {"name": "ABC News", "url": "https://feeds.abcnews.com/abcnews/topstories"},
+                {"name": "CBS News", "url": "https://www.cbsnews.com/latest/rss/main"},
+                {"name": "Sky News", "url": "https://feeds.skynews.com/feeds/rss/home.xml"},
+                {"name": "Deutsche Welle", "url": "https://rss.dw.com/xml/rss-en-all"},
+                {"name": "France 24", "url": "https://www.france24.com/en/rss"},
+                {"name": "The Independent", "url": "https://www.independent.co.uk/news/rss"},
+                {"name": "Middle East Eye", "url": "https://www.middleeasteye.net/rss"},
+                {"name": "Times of India", "url": "https://timesofindia.indiatimes.com/rssfeedstopstories.cms"},
+                {"name": "UN News", "url": "https://news.un.org/feed/subscribe/en/news/all/rss.xml"},
+                # Politics / policy
+                {"name": "Politico", "url": "https://www.politico.com/rss/politicopicks.xml"},
+                {"name": "The Hill", "url": "https://thehill.com/feed/"},
+                # Finance / business
+                {"name": "CNBC", "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html"},
+                {"name": "MarketWatch", "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories"},
+                {"name": "Forbes", "url": "https://www.forbes.com/real-time/feed2/"},
+                # Tech
+                {"name": "Ars Technica", "url": "https://feeds.arstechnica.com/arstechnica/index"},
+                {"name": "Wired", "url": "https://www.wired.com/feed/rss"},
+                {"name": "TechCrunch", "url": "https://techcrunch.com/feed/"},
+                {"name": "The Verge", "url": "https://www.theverge.com/rss/index.xml"},
+                # Security / OSINT / investigative
+                {"name": "CISA Advisories", "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml"},
+                {"name": "Krebs on Security", "url": "https://krebsonsecurity.com/feed/"},
+                {"name": "Bellingcat", "url": "https://www.bellingcat.com/feed/"},
+                {"name": "The Intercept", "url": "https://theintercept.com/feed/?lang=en"},
+                {"name": "ProPublica", "url": "https://feeds.propublica.org/propublica/main"},
+                # US government press releases
+                {"name": "White House", "url": "https://www.whitehouse.gov/feed/"},
+                {"name": "DOJ", "url": "https://www.justice.gov/feeds/opa/justice-news.xml"},
+                {"name": "FBI", "url": "https://www.fbi.gov/feeds/fbi_press-releases/rss.xml"},
+                {"name": "FTC", "url": "https://www.ftc.gov/feeds/press-release-rss.xml"},
+                {"name": "Federal Reserve", "url": "https://www.federalreserve.gov/feeds/press_all.xml"},
+                {"name": "GAO", "url": "https://www.gao.gov/rss/reports.xml"},
+                {"name": "US Supreme Court", "url": "https://www.supremecourt.gov/rss/opinions/slipopinions.xml"},
+                # Think tanks / policy
+                {"name": "War on the Rocks", "url": "https://warontherocks.com/feed/"},
+                {"name": "Lawfare", "url": "https://www.lawfaremedia.org/feed"},
+                {"name": "Brookings", "url": "https://www.brookings.edu/feed/"},
+                {"name": "RAND", "url": "https://www.rand.org/news.xml"},
+                {"name": "CFR", "url": "https://www.cfr.org/rss/all"},
+                {"name": "Just Security", "url": "https://www.justsecurity.org/feed/"},
+                # Defence
+                {"name": "Defense One", "url": "https://www.defenseone.com/rss/all/"},
+                {"name": "Breaking Defense", "url": "https://breakingdefense.com/feed/"},
+                # Health / outbreak monitoring
+                {"name": "WHO", "url": "https://www.who.int/rss-feeds/news-releases.xml"},
+                {"name": "ProMED", "url": "https://promedmail.org/feed/"},
+                # Human rights / conflict / accountability
+                {"name": "Human Rights Watch", "url": "https://www.hrw.org/rss"},
+                {"name": "Amnesty International", "url": "https://www.amnesty.org/en/feed.rss"},
+                {"name": "ReliefWeb", "url": "https://reliefweb.int/rss.xml"},
+                {"name": "OCCRP", "url": "https://occrp.org/en/rss"},
+                {"name": "Global Witness", "url": "https://www.globalwitness.org/en/feed/"},
+                {"name": "Transparency International", "url": "https://www.transparency.org/en/feeds/news"},
+                # International financial institutions
+                {"name": "IMF", "url": "https://www.imf.org/en/News/rss"},
+                {"name": "World Bank", "url": "https://feeds.worldbank.org/wb/news/rss"},
+                {"name": "OpenSecrets", "url": "https://www.opensecrets.org/news/feed"},
+                # Climate / environment
+                {"name": "Carbon Brief", "url": "https://www.carbonbrief.org/feed"},
+                {"name": "Inside Climate News", "url": "https://insideclimatenews.org/feed/"},
+                # Crypto / digital assets
+                {"name": "CoinDesk", "url": "https://www.coindesk.com/arc/outboundfeeds/rss/"},
             ],
         },
         "google_news": {"enabled": True, "poll_interval": 300, "feeds": []},
@@ -39,10 +117,80 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 SOURCE_TRUST: dict[str, float] = {
+    # Wire services
     "Reuters": 1.0,
     "AP": 1.0,
-    "BBC": 0.9,
-    "Guardian": 0.8,
+    # Tier 1 broadcast / global
+    "BBC World": 0.95,
+    "BBC Top Stories": 0.95,
+    "Al Jazeera": 0.85,
+    "Deutsche Welle": 0.85,
+    "France 24": 0.85,
+    "ABC News": 0.85,
+    "CBS News": 0.85,
+    "Sky News": 0.82,
+    "NPR News": 0.88,
+    "UN News": 0.90,
+    # Quality national / international press
+    "The Guardian": 0.85,
+    "The Independent": 0.80,
+    "Middle East Eye": 0.75,
+    "Times of India": 0.72,
+    # Politics
+    "Politico": 0.82,
+    "The Hill": 0.75,
+    # Finance
+    "CNBC": 0.80,
+    "MarketWatch": 0.78,
+    "Forbes": 0.72,
+    # Tech
+    "Ars Technica": 0.82,
+    "Wired": 0.78,
+    "TechCrunch": 0.75,
+    "The Verge": 0.75,
+    # Security / investigative
+    "CISA Advisories": 0.95,
+    "Krebs on Security": 0.88,
+    "Bellingcat": 0.85,
+    "The Intercept": 0.80,
+    "ProPublica": 0.88,
+    # US government
+    "White House": 0.90,
+    "DOJ": 0.92,
+    "FBI": 0.92,
+    "FTC": 0.90,
+    "Federal Reserve": 0.95,
+    "GAO": 0.93,
+    "US Supreme Court": 0.98,
+    # Think tanks / policy
+    "War on the Rocks": 0.82,
+    "Lawfare": 0.85,
+    "Brookings": 0.83,
+    "RAND": 0.85,
+    "CFR": 0.83,
+    "Just Security": 0.82,
+    # Defence
+    "Defense One": 0.80,
+    "Breaking Defense": 0.78,
+    # Health
+    "WHO": 0.93,
+    "ProMED": 0.88,
+    # Human rights / accountability
+    "Human Rights Watch": 0.85,
+    "Amnesty International": 0.83,
+    "ReliefWeb": 0.80,
+    "OCCRP": 0.88,
+    "Global Witness": 0.82,
+    "Transparency International": 0.83,
+    # International financial institutions
+    "IMF": 0.92,
+    "World Bank": 0.90,
+    "OpenSecrets": 0.85,
+    # Climate
+    "Carbon Brief": 0.83,
+    "Inside Climate News": 0.80,
+    # Crypto
+    "CoinDesk": 0.72,
 }
 
 
@@ -128,6 +276,8 @@ def _row_to_story(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> S
         is_embargo_release=bool(row["is_embargo_release"]),
         source_diversity=row["source_diversity"],
         tags=tags,
+        story_type=row["story_type"] if "story_type" in row.keys() else "news",
+        social_count=row["social_count"] if "social_count" in row.keys() else 0,
     )
 
 
@@ -241,19 +391,27 @@ class Repository:
         first_seen_at: str,
         matched_watchlist_ids: list[int],
     ) -> StoryResponse:
-        is_social = source in ("bluesky", "mastodon", "wikipedia")
-        confidence = "unconfirmed" if is_social else "unconfirmed"
+        story_type = "social" if source in NON_COUNTING_SOURCES else "news"
         cur = self.db.execute(
             """INSERT INTO stories
-               (headline, source_count, confidence, first_seen_at, updated_at, matched_watchlist_ids)
-               VALUES (?, 1, ?, ?, ?, ?)""",
-            (headline, confidence, first_seen_at, first_seen_at,
+               (headline, source_count, confidence, story_type, first_seen_at, updated_at, matched_watchlist_ids)
+               VALUES (?, 1, 'unconfirmed', ?, ?, ?, ?)""",
+            (headline, story_type, first_seen_at, first_seen_at,
              json.dumps(matched_watchlist_ids)),
         )
         self.db.commit()
         story = self.get_story(cur.lastrowid)  # type: ignore[arg-type]
         assert story is not None
         return story
+
+    def find_story_by_item_url(self, url: str) -> StoryResponse | None:
+        """Return the story that already contains an item with this exact URL."""
+        row = self.db.execute(
+            "SELECT story_id FROM items WHERE url = ?", (url,)
+        ).fetchone()
+        if row is None or row["story_id"] is None:
+            return None
+        return self.get_story(row["story_id"])
 
     def insert_item(
         self,
@@ -288,21 +446,27 @@ class Repository:
         ).fetchall()
 
         source_names: set[str] = set()
-        has_non_social = False
+        non_social_source_names: set[str] = set()
+        social_items = 0
         for row in rows:
             source_names.add(row["source_name"])
-            if row["source"] not in ("bluesky", "mastodon", "wikipedia"):
-                has_non_social = True
+            if row["source"] in NON_COUNTING_SOURCES:
+                social_items += 1
+            else:
+                non_social_source_names.add(row["source_name"])
 
-        count = len(source_names)
-        if not has_non_social:
-            confidence = "unconfirmed"
-        elif count >= 3:
+        # Confidence is based solely on independent non-social sources.
+        # Social posts sharing a news article are amplification, not corroboration.
+        ns_count = len(non_social_source_names)
+        if ns_count >= 3:
             confidence = "widely_reported"
-        elif count >= 2:
+        elif ns_count >= 2:
             confidence = "multiple"
         else:
             confidence = "unconfirmed"
+
+        # story_type flips to 'news' the moment any non-social source joins
+        story_type = "news" if ns_count > 0 else "social"
 
         # Union of watchlist ids
         wl_rows = self.db.execute(
@@ -312,16 +476,19 @@ class Repository:
         for r in wl_rows:
             wl_ids.update(json.loads(r["matched_watchlist_ids"]))
 
+        count = len(source_names)
         trust_score = sum(SOURCE_TRUST.get(name, 0.5) for name in source_names)
         total_items = len(rows)
         source_diversity = count / total_items if total_items > 0 else 1.0
 
         self.db.execute(
             """UPDATE stories
-               SET source_count = ?, confidence = ?, updated_at = ?, matched_watchlist_ids = ?,
+               SET source_count = ?, confidence = ?, story_type = ?, social_count = ?,
+                   updated_at = ?, matched_watchlist_ids = ?,
                    trust_score = ?, source_diversity = ?
                WHERE id = ?""",
-            (count, confidence, _now_iso(), json.dumps(sorted(wl_ids)), trust_score, source_diversity, story_id),
+            (count, confidence, story_type, social_items, _now_iso(),
+             json.dumps(sorted(wl_ids)), trust_score, source_diversity, story_id),
         )
         self.db.commit()
         story = self.get_story(story_id)
@@ -372,6 +539,7 @@ class Repository:
         source: str | None = None,
         since: str | None = None,
         until: str | None = None,
+        story_type: str | None = None,
         page: int = 1,
         limit: int = 50,
     ) -> tuple[list[StoryResponse], int]:
@@ -391,6 +559,9 @@ class Repository:
                 "EXISTS (SELECT 1 FROM items i WHERE i.story_id = s.id AND i.source = ?)"
             )
             params.append(source)
+        if story_type:
+            conditions.append("s.story_type = ?")
+            params.append(story_type)
 
         where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
@@ -467,14 +638,31 @@ class Repository:
             (json.dumps(result), source_count, story_id),
         )
         self.db.execute("DELETE FROM story_entities WHERE story_id = ?", (story_id,))
+
+        # Build a canonical name index from existing entities (case-insensitive).
+        # Code handles the cheap case; LLM prompt injection handles semantic variants.
+        canonical: dict[str, str] = {}
+        for row in self.db.execute("SELECT DISTINCT name FROM story_entities").fetchall():
+            canonical[row["name"].lower()] = row["name"]
+
+        # Deduplicate within this result — longer name wins, then resolve against existing canonical names
+        seen: dict[str, tuple[str, str]] = {}
         for entity in result.get("entities", []):
-            name = entity.get("name", "")
+            name = entity.get("name", "").strip()
             etype = entity.get("type", "")
-            if name and etype:
-                self.db.execute(
-                    "INSERT INTO story_entities (story_id, name, type) VALUES (?, ?, ?)",
-                    (story_id, name, etype),
-                )
+            if not name or not etype:
+                continue
+            name = canonical.get(name.lower(), name)  # snap to existing canonical if exact match
+            key = name.lower()
+            existing = seen.get(key)
+            if existing is None or len(name) > len(existing[0]):
+                seen[key] = (name, etype)
+
+        for name, etype in seen.values():
+            self.db.execute(
+                "INSERT INTO story_entities (story_id, name, type) VALUES (?, ?, ?)",
+                (story_id, name, etype),
+            )
         self.db.commit()
 
     def clear_classifier_cache(self, story_id: int) -> None:
@@ -581,14 +769,14 @@ class Repository:
     def get_trending_entities(self, since_iso: str, min_stories: int = 5) -> list[dict]:
         rows = self.db.execute(
             """
-            SELECT se.name, se.type,
+            SELECT MAX(se.name) AS name, se.type,
                    COUNT(DISTINCT se.story_id) AS story_count,
                    GROUP_CONCAT(DISTINCT se.story_id) AS story_ids_str
             FROM story_entities se
             JOIN stories s ON s.id = se.story_id
             WHERE se.type IN ('person', 'org')
               AND s.updated_at >= ?
-            GROUP BY se.name, se.type
+            GROUP BY LOWER(se.name), se.type
             HAVING COUNT(DISTINCT se.story_id) >= ?
             ORDER BY story_count DESC
             """,
@@ -777,6 +965,24 @@ class Repository:
         sources = sorted(data.keys())
         return {"sources": sources, "data": data}
 
+    def get_known_entities_for_watchlist(self, watchlist_id: int, limit: int = 50) -> list[dict]:
+        """Top entities seen in stories for this watchlist over the last 30 days, for prompt injection."""
+        rows = self.db.execute(
+            """
+            SELECT MAX(se.name) AS name, se.type,
+                   COUNT(DISTINCT se.story_id) AS story_count
+            FROM story_entities se
+            JOIN stories s ON s.id = se.story_id
+            WHERE s.matched_watchlist_ids LIKE ?
+              AND s.updated_at >= datetime('now', '-30 days')
+            GROUP BY LOWER(se.name), se.type
+            ORDER BY story_count DESC
+            LIMIT ?
+            """,
+            (f"%{watchlist_id}%", limit),
+        ).fetchall()
+        return [{"name": r["name"], "type": r["type"]} for r in rows]
+
     def get_entity_profile(self, name: str, days: int = 30) -> dict:
         since = f"-{days} days"
 
@@ -958,6 +1164,13 @@ class Repository:
         )
         self.db.commit()
 
+    @staticmethod
+    def _fts_safe(query: str) -> str:
+        """Strip FTS5 special chars that cause syntax errors in MATCH expressions."""
+        import re
+        q = re.sub(r'["\'\(\)\*\^\-\+:,\.!\?]', ' ', query)
+        return ' '.join(q.split())
+
     def search_stories(
         self,
         query: str,
@@ -967,14 +1180,17 @@ class Repository:
         limit: int = 50,
     ) -> list[StoryResponse]:
         """Full-text search across story headlines and item titles/bodies."""
-        q = query.strip()
+        q = self._fts_safe(query.strip())
         if not q:
             return []
+
+        # Use a large internal candidate pool so FTS ranking doesn't truncate before merge
+        _fts_pool = max(limit * 10, 500)
 
         # Search story headlines via FTS
         headline_rows = self.db.execute(
             "SELECT rowid FROM stories_fts WHERE stories_fts MATCH ? ORDER BY rank LIMIT ?",
-            (q, limit),
+            (q, _fts_pool),
         ).fetchall()
         story_ids_from_headlines = {r[0] for r in headline_rows}
 
@@ -983,7 +1199,7 @@ class Repository:
             "SELECT i.story_id FROM items i "
             "JOIN items_fts f ON f.rowid = i.rowid "
             "WHERE items_fts MATCH ? AND i.story_id IS NOT NULL LIMIT ?",
-            (q, limit),
+            (q, _fts_pool),
         ).fetchall()
         story_ids_from_items = {r[0] for r in item_rows if r[0]}
 
@@ -1054,3 +1270,197 @@ class Repository:
         )
         self.db.commit()
         return cur.rowcount
+
+    # ── Embeddings ─────────────────────────────────────────────────────────────
+
+    def ensure_vec_table(self, dim: int) -> bool:
+        """Create or verify the vec0 virtual table. Returns True if ready."""
+        if not is_vec_available():
+            return False
+        try:
+            existing = self.db.execute(
+                "SELECT value FROM settings WHERE key = '__vec_dim__'"
+            ).fetchone()
+            existing_dim = int(existing["value"]) if existing else None
+
+            if existing_dim == dim:
+                return True
+
+            if existing_dim is not None and existing_dim != dim:
+                log.warning("Embedding dimension changed (%d→%d) — rebuilding vec table", existing_dim, dim)
+                self.db.execute("DROP TABLE IF EXISTS vec_stories")
+                self.db.execute("DELETE FROM story_embeddings")
+
+            self.db.execute(f"""
+                CREATE VIRTUAL TABLE IF NOT EXISTS vec_stories USING vec0(
+                    story_id INTEGER PRIMARY KEY,
+                    embedding FLOAT[{dim}]
+                )
+            """)
+            self.db.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('__vec_dim__', ?)",
+                (str(dim),),
+            )
+            self.db.commit()
+            return True
+        except Exception as exc:
+            log.warning("ensure_vec_table failed: %s", exc)
+            return False
+
+    def store_embedding(self, story_id: int, embedding: list[float], model: str) -> None:
+        dim = len(embedding)
+        blob = struct.pack(f"{dim}f", *embedding)
+        now = _now_iso()
+        self.db.execute(
+            "INSERT OR REPLACE INTO story_embeddings (story_id, embedding, model, dim, embedded_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (story_id, blob, model, dim, now),
+        )
+        if is_vec_available():
+            try:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO vec_stories (story_id, embedding) VALUES (?, ?)",
+                    (story_id, blob),
+                )
+            except Exception as exc:
+                log.warning("vec insert failed for story %d: %s", story_id, exc)
+        self.db.commit()
+
+    def search_similar_stories(
+        self,
+        query_embedding: list[float],
+        limit: int = 10,
+        watchlist_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        if not is_vec_available():
+            return []
+        blob = struct.pack(f"{len(query_embedding)}f", *query_embedding)
+        fetch_k = min(limit * 4 if watchlist_id else limit * 2, 80)
+        try:
+            rows = self.db.execute(
+                """
+                SELECT knn.story_id, knn.distance,
+                       s.headline, s.confidence, s.source_count, s.updated_at,
+                       s.matched_watchlist_ids
+                FROM (
+                    SELECT story_id, distance
+                    FROM vec_stories
+                    WHERE embedding MATCH ?
+                      AND k = ?
+                    ORDER BY distance
+                ) AS knn
+                JOIN stories s ON s.id = knn.story_id
+                """,
+                (blob, fetch_k),
+            ).fetchall()
+        except Exception as exc:
+            log.warning("vec search failed: %s", exc)
+            return []
+
+        result: list[dict[str, Any]] = []
+        for r in rows:
+            if watchlist_id:
+                ids: list[int] = json.loads(r["matched_watchlist_ids"])
+                if watchlist_id not in ids:
+                    continue
+            result.append({
+                "id": r["story_id"],
+                "headline": r["headline"],
+                "confidence": r["confidence"],
+                "source_count": r["source_count"],
+                "updated_at": r["updated_at"],
+                "distance": r["distance"],
+            })
+            if len(result) >= limit:
+                break
+        return result
+
+    def get_unembedded_stories(self, limit: int = 100) -> list[StoryResponse]:
+        rows = self.db.execute(
+            "SELECT s.* FROM stories s "
+            "LEFT JOIN story_embeddings e ON e.story_id = s.id "
+            "WHERE e.story_id IS NULL "
+            "ORDER BY s.updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [_row_to_story(r, self.db) for r in rows]
+
+    def get_embedding_counts(self) -> dict[str, int]:
+        total: int = self.db.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
+        embedded: int = self.db.execute("SELECT COUNT(*) FROM story_embeddings").fetchone()[0]
+        return {"total": total, "embedded": embedded}
+
+    # ── Chat sessions ──────────────────────────────────────────────────────────
+
+    def create_chat_session(self, title: str) -> int:
+        now = _now_iso()
+        cur = self.db.execute(
+            "INSERT INTO chat_sessions (title, created_at, updated_at) VALUES (?, ?, ?)",
+            (title[:100], now, now),
+        )
+        self.db.commit()
+        return cur.lastrowid  # type: ignore[return-value]
+
+    def list_chat_sessions(self) -> list[dict]:
+        rows = self.db.execute("""
+            SELECT s.id, s.title, s.created_at, s.updated_at,
+                   COUNT(m.id) AS message_count
+            FROM chat_sessions s
+            LEFT JOIN chat_messages m ON m.session_id = s.id
+            GROUP BY s.id
+            ORDER BY s.updated_at DESC
+        """).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_chat_session(self, session_id: int) -> dict | None:
+        row = self.db.execute(
+            "SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        if not row:
+            return None
+        return {**dict(row), "messages": self.get_chat_messages(session_id)}
+
+    def get_chat_messages(self, session_id: int) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT role, content, sources, retrieval_method, created_at "
+            "FROM chat_messages WHERE session_id = ? ORDER BY id ASC",
+            (session_id,),
+        ).fetchall()
+        result = []
+        for r in rows:
+            d = dict(r)
+            d["sources"] = json.loads(d.get("sources") or "[]")
+            result.append(d)
+        return result
+
+    def add_chat_message(
+        self,
+        session_id: int,
+        role: str,
+        content: str,
+        sources: list | None = None,
+        retrieval_method: str = "",
+    ) -> None:
+        now = _now_iso()
+        self.db.execute(
+            "INSERT INTO chat_messages (session_id, role, content, sources, retrieval_method, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (session_id, role, content, json.dumps(sources or []), retrieval_method, now),
+        )
+        self.db.execute(
+            "UPDATE chat_sessions SET updated_at = ? WHERE id = ?",
+            (now, session_id),
+        )
+        self.db.commit()
+
+    def update_chat_session_title(self, session_id: int, title: str) -> None:
+        self.db.execute(
+            "UPDATE chat_sessions SET title = ? WHERE id = ?",
+            (title[:100], session_id),
+        )
+        self.db.commit()
+
+    def delete_chat_session(self, session_id: int) -> None:
+        self.db.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
+        self.db.commit()

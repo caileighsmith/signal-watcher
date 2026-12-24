@@ -215,8 +215,9 @@ async def test_social_plus_news_promotes_confidence():
         await pipeline.ingest(item)
 
     story = events[-1][1]
-    # 2 distinct source names, 1 non-social → "multiple"
-    assert story.confidence == "multiple"
+    # Bluesky + 1 news source = amplification, not corroboration.
+    # Confidence requires 2+ independent non-social sources → still unconfirmed.
+    assert story.confidence == "unconfirmed"
 
 
 # ── SSE events ─────────────────────────────────────────────────────────────────

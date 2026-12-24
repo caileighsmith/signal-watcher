@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
 
@@ -95,6 +96,22 @@ class RSSNewsCollector:
         return count
 
 
+INGEST_CUTOFF_HOURS = 24
+
+
+def _is_too_old(published_at: str | None) -> bool:
+    """Return True if published_at is older than INGEST_CUTOFF_HOURS. Items with no date pass."""
+    if not published_at:
+        return False
+    try:
+        dt = datetime.fromisoformat(published_at)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt < datetime.now(UTC) - timedelta(hours=INGEST_CUTOFF_HOURS)
+    except Exception:
+        return False
+
+
 def _parse_pub_date(entry: Any) -> str | None:
     # feedparser normalises pubDate into entry.published_parsed (time.struct_time UTC)
     if hasattr(entry, "published") and entry.published:
@@ -135,6 +152,9 @@ def _entry_to_raw(source_name: str, entry: Any) -> RawItem | None:
     words = stripped.split()
     text = " ".join(words[:500]) if words else None
 
+    pub = _parse_pub_date(entry)
+    if _is_too_old(pub):
+        return None
     return RawItem(
         source=SOURCE_ID,
         source_name=source_name,
@@ -142,5 +162,5 @@ def _entry_to_raw(source_name: str, entry: Any) -> RawItem | None:
         text=text,
         url=link.strip(),
         author=getattr(entry, "author", None),
-        published_at=_parse_pub_date(entry),
+        published_at=pub,
     )

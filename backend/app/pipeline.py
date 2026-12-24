@@ -1,10 +1,12 @@
 import asyncio
 import hashlib
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from .classifier import LLMProvider, get_classifier
+from .embeddings import EmbeddingProvider
 from .keyword import (
     CLUSTER_WINDOW_HOURS,
     JACCARD_THRESHOLD,
@@ -15,6 +17,10 @@ from .keyword import (
 )
 from .models import RawItem, StoryResponse
 from .repository import Repository
+
+SOCIAL_SOURCES = frozenset({"bluesky", "mastodon", "wikipedia"})
+SOCIAL_JACCARD_THRESHOLD = 0.35
+_URL_RE = re.compile(r"https?://\S+")
 
 log = logging.getLogger(__name__)
 
@@ -39,11 +45,16 @@ def _parse_latency(published_at: str | None, seen_at: str) -> float | None:
 
 class Pipeline:
     def __init__(
-        self, repo: Repository, broadcast: BroadcastFn, provider: LLMProvider | None = None
+        self,
+        repo: Repository,
+        broadcast: BroadcastFn,
+        provider: LLMProvider | None = None,
+        embed_provider: EmbeddingProvider | None = None,
     ) -> None:
         self._repo = repo
         self._broadcast = broadcast
         self._provider = provider
+        self._embed_provider = embed_provider
         self._lock = asyncio.Lock()
 
     async def ingest(self, raw: RawItem) -> None:
@@ -133,7 +144,8 @@ class Pipeline:
                 classifier = get_classifier("ai", self._provider)
                 matched_entry = next((e for e in entries if e.id in matched_ids), None)
                 if matched_entry is not None:
-                    result = await classifier.classify(updated_story, matched_entry, body=raw.text)
+                    known_entities = self._repo.get_known_entities_for_watchlist(matched_entry.id)
+                    result = await classifier.classify(updated_story, matched_entry, body=raw.text, known_entities=known_entities)
                     result_dict = result.to_dict()
                     self._repo.update_classifier_cache(updated_story.id, result_dict, updated_story.source_count)
                     self._repo.record_story_event(
@@ -143,6 +155,15 @@ class Pipeline:
                     if refreshed is not None:
                         updated_story = refreshed
 
+        # Embed the story asynchronously (non-blocking, fail-safe)
+        if self._embed_provider is not None and not self._repo.db.execute(
+            "SELECT 1 FROM story_embeddings WHERE story_id = ?", (updated_story.id,)
+        ).fetchone():
+            asyncio.create_task(
+                self._embed_story(updated_story.id, updated_story.headline, raw.text),
+                name=f"embed_{updated_story.id}",
+            )
+
         event_type = "story_created" if updated_story.source_count == 1 else "story_updated"
         await self._broadcast(event_type, updated_story)
         log.info(
@@ -150,9 +171,30 @@ class Pipeline:
             raw.source, updated_story.id, updated_story.confidence,
         )
 
+    async def _embed_story(self, story_id: int, headline: str, body: str | None) -> None:
+        if self._embed_provider is None:
+            return
+        try:
+            words = f"{headline} {body or ''}".split()
+            text = " ".join(words[:300])
+            embedding = await self._embed_provider.embed(text)
+            self._repo.store_embedding(story_id, embedding, self._embed_provider.model_name)
+        except Exception as exc:
+            log.warning("embed failed for story %d: %s", story_id, exc)
+
     def _find_or_create_story(
         self, raw: RawItem, matched_ids: list[int], seen_at: str
     ) -> StoryResponse:
+        is_social = raw.source in SOCIAL_SOURCES
+
+        # For social posts that contain a URL: check if that article is already
+        # in a story and attach directly — handles "repost of a news article" case.
+        if is_social and raw.text:
+            for url in _URL_RE.findall(raw.text):
+                existing = self._repo.find_story_by_item_url(url)
+                if existing is not None:
+                    return existing
+
         cutoff = (datetime.now(UTC) - timedelta(hours=CLUSTER_WINDOW_HOURS)).isoformat()
         candidates = self._repo.get_recent_stories_for_clustering(matched_ids, cutoff)
 
@@ -166,7 +208,9 @@ class Pipeline:
                 best_sim = sim
                 best_story = candidate
 
-        if best_story and best_sim >= JACCARD_THRESHOLD:
+        # Social posts use a lower threshold — short noisy text clusters more loosely
+        threshold = SOCIAL_JACCARD_THRESHOLD if is_social else JACCARD_THRESHOLD
+        if best_story and best_sim >= threshold:
             return best_story
 
         return self._repo.create_story(
