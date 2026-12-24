@@ -8,6 +8,7 @@ import {
   type NotifyLevel,
   browserPermission,
   getSavedLevel,
+  meetsThreshold,
   requestPermission,
   saveLevel,
   sendNotification,
@@ -158,6 +159,7 @@ export default function LiveFeedPage() {
 
   const cursorRef = useRef<string | null>(null);
   const filterRef = useRef({ confidence: "", watchlistId: "" });
+  const feedModeRef = useRef<"news" | "social">(feedMode);
 
   // Seed notification state from localStorage / browser on mount.
   // Auto-request if the user hasn't made a decision yet (permission === "default").
@@ -183,6 +185,9 @@ export default function LiveFeedPage() {
     setNotifyLevelState(level);
     notifyLevelRef.current = level;
   }
+
+  // Keep feedModeRef in sync so the SSE handler sees the latest value
+  useEffect(() => { feedModeRef.current = feedMode; }, [feedMode]);
 
   // Reload stories when filters change
   useEffect(() => {
@@ -250,9 +255,7 @@ export default function LiveFeedPage() {
       if (
         initialLoadedRef.current &&
         !notifiedRef.current.has(story.id) &&
-        story.confidence === "widely_reported" &&
-        story.classifier_result?.intent === "breaking" &&
-        notifyLevelRef.current !== "off"
+        meetsThreshold(story.confidence, notifyLevelRef.current)
       ) {
         const topicName =
           story.matched_watchlist_ids.length > 0
@@ -263,7 +266,7 @@ export default function LiveFeedPage() {
       }
 
       const { confidence, watchlistId } = filterRef.current;
-      if (story.story_type !== feedMode) return;
+      if (story.story_type !== feedModeRef.current) return;
       if (confidence && story.confidence !== confidence) return;
       if (watchlistId && !story.matched_watchlist_ids.includes(Number(watchlistId))) return;
 
@@ -492,7 +495,7 @@ export default function LiveFeedPage() {
         </div>
       )}
 
-      {stories.length === 0 && !error && (
+      {stories.length === 0 && !error && initialLoadedRef.current && (
         <p className="text-sm text-zinc-500">
           {feedMode === "social"
             ? "No social signals yet — Bluesky and Mastodon posts matching your watchlist will appear here."
