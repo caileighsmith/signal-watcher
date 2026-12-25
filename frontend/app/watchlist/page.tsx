@@ -163,26 +163,16 @@ export default function WatchlistPage() {
   };
 
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto" }}>
-      {/* Page header */}
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
-        <div>
-          <h1 style={{ fontSize: 22, fontWeight: 600, margin: 0 }}>
-            {entries.length} topic{entries.length !== 1 ? "s" : ""} being watched
-          </h1>
-          <p style={{ fontSize: 14, color: "var(--ink-muted)", margin: "4px 0 0" }}>
-            Track news and social signals across keyword groups
-          </p>
-        </div>
-        <button className="btn-accent" style={{ marginLeft: "auto" }} onClick={openAdd}>
-          Add topic
-        </button>
+    <>
+      <div className="bar">
+        <h1 style={{ fontSize: 13, fontWeight: 500, margin: 0 }}>Watchlist</h1>
+        <span className="m s">{entries.length} topic{entries.length !== 1 ? "s" : ""}</span>
+        <div className="sp" />
+        <button className="b p" onClick={openAdd}>Add topic</button>
       </div>
-
-      {/* Two-column layout */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
+      <div className="cols" style={{ flex: 1 }}>
         {/* Table */}
-        <section style={{ flex: "999 1 640px", minWidth: 0 }}>
+        <section style={{ flex: 1, minWidth: 0, overflow: "auto", padding: "16px" }}>
           {entries.length === 0 ? (
             <div style={{ ...plane, padding: "40px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
               No topics yet. Add one to start watching.
@@ -254,7 +244,7 @@ export default function WatchlistPage() {
 
         {/* Aside */}
         {selectedEntry && (
-          <aside style={{ flex: "1 1 380px", minWidth: 0 }}>
+          <aside style={{ width: 380, flexShrink: 0, borderLeft: "1px solid var(--line)", overflow: "auto", padding: "16px" }}>
             <div style={{ ...plane, padding: 20 }}>
               <h2 style={{ fontSize: 16, fontWeight: 600, margin: "0 0 16px" }}>
                 {selectedEntry.name}
@@ -444,6 +434,6 @@ export default function WatchlistPage() {
           </form>
         </div>
       )}
-    </div>
+    </>
   );
 }

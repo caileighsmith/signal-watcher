@@ -1464,3 +1464,88 @@ class Repository:
     def delete_chat_session(self, session_id: int) -> None:
         self.db.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
         self.db.commit()
+
+    # ── Digest history ────────────────────────────────────────────────
+
+    def save_digest(self, generated_at: str, topics: list) -> int:
+        cur = self.db.execute(
+            "INSERT INTO digests (generated_at, topics) VALUES (?, ?)",
+            (generated_at, json.dumps(topics)),
+        )
+        self.db.commit()
+        return cur.lastrowid  # type: ignore[return-value]
+
+    def list_digests(self, limit: int = 60) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT id, generated_at, topics FROM digests ORDER BY generated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        result = []
+        for r in rows:
+            d = dict(r)
+            topics = json.loads(d["topics"])
+            d["topic_count"] = len(topics)
+            del d["topics"]
+            result.append(d)
+        return result
+
+    # ── Sitrep history ────────────────────────────────────────────────
+
+    def save_sitrep(
+        self,
+        generated_at: str,
+        watchlist_id: int | None,
+        watchlist_name: str,
+        days: int,
+        situation: str,
+        key_developments: list,
+        key_entities: list,
+        confidence_assessment: str,
+        gaps: str,
+        recommended_focus: str,
+        story_count: int,
+    ) -> int:
+        cur = self.db.execute(
+            """INSERT INTO sitreps
+               (generated_at, watchlist_id, watchlist_name, days, situation,
+                key_developments, key_entities, confidence_assessment, gaps,
+                recommended_focus, story_count)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                generated_at, watchlist_id, watchlist_name, days, situation,
+                json.dumps(key_developments), json.dumps(key_entities),
+                confidence_assessment, gaps, recommended_focus, story_count,
+            ),
+        )
+        self.db.commit()
+        return cur.lastrowid  # type: ignore[return-value]
+
+    def list_sitreps(self, limit: int = 60) -> list[dict]:
+        rows = self.db.execute(
+            """SELECT id, generated_at, watchlist_id, watchlist_name, story_count
+               FROM sitreps ORDER BY generated_at DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_sitrep(self, sitrep_id: int) -> dict | None:
+        row = self.db.execute(
+            "SELECT * FROM sitreps WHERE id = ?", (sitrep_id,)
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["key_developments"] = json.loads(d["key_developments"])
+        d["key_entities"] = json.loads(d["key_entities"])
+        return d
+
+    def get_digest(self, digest_id: int) -> dict | None:
+        row = self.db.execute(
+            "SELECT id, generated_at, topics FROM digests WHERE id = ?",
+            (digest_id,),
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["topics"] = json.loads(d["topics"])
+        return d

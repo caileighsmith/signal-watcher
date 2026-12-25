@@ -1,9 +1,7 @@
 "use client";
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
 import type { ItemResponse, StoryResponse, StoryWithItems, WatchlistEntry } from "@/lib/types";
-import { confidenceStyle } from "@/components/ConfidenceCell";
 import { useAI } from "@/lib/ai-context";
 
 const CONF_LABEL: Record<string, string> = {
@@ -29,38 +27,9 @@ function highlight(text: string, query: string): React.ReactNode {
   const pattern = new RegExp(`(${escaped.join("|")})`, "gi");
   const parts = text.split(pattern);
   return parts.map((part, i) =>
-    pattern.test(part) ? (
-      <mark key={i} style={{ background: "#a5c5c9", color: "#14191c", borderRadius: 3 }}>
-        {part}
-      </mark>
-    ) : (
-      part
-    )
+    pattern.test(part) ? <mark key={i}>{part}</mark> : part
   );
 }
-
-const plane: React.CSSProperties = {
-  background: "var(--plane)",
-  borderRadius: "var(--r-plane)",
-  boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
-};
-
-const thBase: React.CSSProperties = {
-  padding: "10px 16px",
-  fontSize: 12,
-  fontWeight: 500,
-  color: "var(--ink-muted)",
-  borderBottom: "1px solid var(--line)",
-  textAlign: "left" as const,
-  background: "var(--plane-raised)",
-  whiteSpace: "nowrap" as const,
-};
-
-const tdBase: React.CSSProperties = {
-  padding: "10px 16px",
-  borderBottom: "1px solid var(--line)",
-  verticalAlign: "middle" as const,
-};
 
 export default function SearchPageWrapper() {
   return (
@@ -97,36 +66,53 @@ function SearchPage() {
     inputRef.current?.focus();
   }, []);
 
-  const runSearch = useCallback(async (q: string) => {
-    if (!q.trim()) { setResults([]); setTotal(0); setSynthesis(null); return; }
-    setLoading(true);
-    setSynthesis(null);
-    try {
-      const sp = new URLSearchParams({ q, limit: "100" });
-      if (watchlistId) sp.set("watchlist_id", watchlistId);
-      if (fromDate) sp.set("from_date", new Date(fromDate).toISOString());
-      if (toDate) sp.set("to_date", new Date(toDate).toISOString());
-      const data = await fetch(`/api/search?${sp}`).then((r) => r.json()) as {
-        results?: StoryResponse[]; total?: number;
-      };
-      const hits = data.results ?? [];
-      setResults(hits);
-      setTotal(data.total ?? 0);
-      if (hits.length > 0 && aiEnabled) {
-        setSynthLoading(true);
-        fetch("/api/intel/search/synthesise", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: q, story_ids: hits.slice(0, 10).map((s) => s.id) }),
-        })
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d: { synthesis?: string } | null) => { if (d?.synthesis) setSynthesis(d.synthesis); })
-          .catch(() => {})
-          .finally(() => setSynthLoading(false));
+  const runSearch = useCallback(
+    async (q: string) => {
+      if (!q.trim()) {
+        setResults([]);
+        setTotal(0);
+        setSynthesis(null);
+        return;
       }
-    } catch { setResults([]); }
-    finally { setLoading(false); }
-  }, [watchlistId, fromDate, toDate, aiEnabled]);
+      setLoading(true);
+      setSynthesis(null);
+      try {
+        const sp = new URLSearchParams({ q, limit: "100" });
+        if (watchlistId) sp.set("watchlist_id", watchlistId);
+        if (fromDate) sp.set("from_date", new Date(fromDate).toISOString());
+        if (toDate) sp.set("to_date", new Date(toDate).toISOString());
+        const data = (await fetch(`/api/search?${sp}`).then((r) => r.json())) as {
+          results?: StoryResponse[];
+          total?: number;
+        };
+        const hits = data.results ?? [];
+        setResults(hits);
+        setTotal(data.total ?? 0);
+        if (hits.length > 0 && aiEnabled) {
+          setSynthLoading(true);
+          fetch("/api/intel/search/synthesise", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              query: q,
+              story_ids: hits.slice(0, 10).map((s) => s.id),
+            }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d: { synthesis?: string } | null) => {
+              if (d?.synthesis) setSynthesis(d.synthesis);
+            })
+            .catch(() => {})
+            .finally(() => setSynthLoading(false));
+        }
+      } catch {
+        setResults([]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [watchlistId, fromDate, toDate, aiEnabled]
+  );
 
   useEffect(() => {
     if (committed) {
@@ -135,16 +121,19 @@ function SearchPage() {
     }
   }, [committed, runSearch, router]);
 
-  function submit(e: React.FormEvent) { e.preventDefault(); setCommitted(query); }
-
   async function toggleRow(id: number) {
-    if (expandedId === id) { setExpandedId(null); return; }
+    if (expandedId === id) {
+      setExpandedId(null);
+      return;
+    }
     if (!itemsMap[id]) {
       setFetchingId(id);
       try {
-        const d = await fetch(`/api/stories/${id}`).then((r) => r.json()) as StoryWithItems;
+        const d = (await fetch(`/api/stories/${id}`).then((r) => r.json())) as StoryWithItems;
         setItemsMap((prev) => ({ ...prev, [id]: d.items ?? [] }));
-      } finally { setFetchingId(null); }
+      } finally {
+        setFetchingId(null);
+      }
     }
     setExpandedId(id);
   }
@@ -152,187 +141,320 @@ function SearchPage() {
   const watchlistNames = Object.fromEntries(watchlist.map((w) => [w.id, w.name]));
 
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto" }}>
-      {/* Search form */}
-      <form
-        onSubmit={submit}
-        className="glass"
+    <>
+      {/* Big search row */}
+      <div
         style={{
-          display: "flex", flexWrap: "wrap", gap: 8,
-          padding: "12px 16px", borderRadius: "var(--r-panel)",
-          marginBottom: 20, alignItems: "center",
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          flexShrink: 0,
+          height: 60,
+          padding: "0 20px",
+          borderBottom: "1px solid #1c1d20",
         }}
       >
+        <span className="m">
+          <svg
+            className="i"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="m10.5 10.5 3 3" />
+          </svg>
+        </span>
+        <label
+          htmlFor="q"
+          style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}
+        >
+          Search stories and articles
+        </label>
         <input
+          id="q"
           ref={inputRef}
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search stories and articles…"
-          className="field"
-          style={{ flex: "999 1 320px" }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              setCommitted(query);
+            }
+          }}
+          placeholder="Search stories and articles"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            height: 44,
+            border: 0,
+            outlineOffset: -2,
+            background: "none",
+            fontSize: 17,
+            letterSpacing: "-.012em",
+            color: "var(--ink)",
+          }}
         />
-        <select
-          value={watchlistId}
-          onChange={(e) => { setWatchlistId(e.target.value); setCommitted(query); }}
-          className="field"
-          style={{ flex: "1 1 200px" }}
-        >
-          <option value="">All topics</option>
-          {watchlist.map((w) => <option key={w.id} value={String(w.id)}>{w.name}</option>)}
-        </select>
-        <input type="date" value={fromDate} onChange={(e) => { setFromDate(e.target.value); setCommitted(query); }}
-          className="field" style={{ flex: "1 1 120px" }} title="From date" />
-        <input type="date" value={toDate} onChange={(e) => { setToDate(e.target.value); setCommitted(query); }}
-          className="field" style={{ flex: "1 1 120px" }} title="To date" />
-        <button type="submit" className="btn-accent">Search</button>
-      </form>
-
-      {/* Two-column layout */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
-        {/* Results */}
-        <section style={{ flex: "999 1 640px", minWidth: 0 }}>
-          {loading && <p style={{ color: "var(--ink-muted)", padding: "24px 0" }}>Searching…</p>}
-
-          {!loading && committed && (
-            <p style={{ fontSize: 13, color: "var(--ink-muted)", marginBottom: 12 }}>
-              {total === 0 ? "No results" : `${total} result${total !== 1 ? "s" : ""}`} for{" "}
-              <span style={{ color: "var(--ink)" }}>"{committed}"</span>
-            </p>
-          )}
-
-          {!loading && committed && results.length === 0 && (
-            <p style={{ color: "var(--ink-muted)", textAlign: "center", padding: "48px 0" }}>
-              Nothing collected matches that. Try a shorter word, or widen the topic and dates.
-            </p>
-          )}
-
-          {results.length > 0 && (
-            <div style={{ ...plane, overflow: "hidden" }}>
-              <div style={{ overflowX: "auto" }}>
-                <table className="feed-table">
-                  <thead>
-                    <tr>
-                      <th style={{ ...thBase, width: 110 }}>Confidence</th>
-                      <th style={thBase}>Story</th>
-                      <th style={{ ...thBase, width: 72, textAlign: "right" }}>Sources</th>
-                      <th style={{ ...thBase, width: 110 }}>Topic</th>
-                      <th style={{ ...thBase, width: 80, textAlign: "right" }}>Updated</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {results.flatMap((story) => {
-                      const isExpanded = expandedId === story.id;
-                      const topicNames = story.matched_watchlist_ids
-                        .map((id) => watchlistNames[id]).filter(Boolean).join(", ");
-                      const cs = confidenceStyle(story.confidence);
-                      const rows = [
-                        <tr key={story.id} onClick={() => void toggleRow(story.id)} style={{ cursor: "pointer" }}>
-                          <td style={tdBase}>
-                            <span style={{
-                              display: "inline-block", padding: "2px 8px",
-                              borderRadius: "var(--r-field)", fontSize: 12,
-                              background: cs.background, color: cs.color,
-                              border: cs.background === "transparent" ? "1px solid var(--line)" : "none",
-                            }}>
-                              {CONF_LABEL[story.confidence] ?? story.confidence}
-                            </span>
-                          </td>
-                          <td style={{ ...tdBase, lineHeight: 1.4 }}>
-                            <span style={{ fontSize: 14 }}>{highlight(story.headline, committed)}</span>
-                            {story.entities.length > 0 && (
-                              <div style={{ marginTop: 4, display: "flex", flexWrap: "wrap", gap: "2px 12px" }}>
-                                {story.entities.slice(0, 5).map((e) => (
-                                  <Link key={e.name} href={`/intel/entity/${encodeURIComponent(e.name)}`}
-                                    onClick={(ev) => ev.stopPropagation()}
-                                    style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-                                    {e.name}
-                                  </Link>
-                                ))}
-                              </div>
-                            )}
-                          </td>
-                          <td style={{ ...tdBase, textAlign: "right" }}>
-                            <span style={{ fontSize: 17, fontWeight: 600 }}>{story.source_count}</span>
-                          </td>
-                          <td style={{ ...tdBase, fontSize: 13, color: "var(--ink-muted)" }}>{topicNames}</td>
-                          <td style={{ ...tdBase, textAlign: "right", fontSize: 13, color: "var(--ink-muted)", whiteSpace: "nowrap" }}>
-                            {timeAgo(story.updated_at)}
-                          </td>
-                        </tr>,
-                      ];
-                      if (isExpanded) {
-                        rows.push(
-                          <tr key={`${story.id}-exp`}>
-                            <td colSpan={5} style={{
-                              padding: "12px 16px", background: "var(--plane-raised)",
-                              borderBottom: "1px solid var(--line)",
-                            }}>
-                              {fetchingId === story.id ? (
-                                <p style={{ fontSize: 13, color: "var(--ink-muted)" }}>Loading sources…</p>
-                              ) : (itemsMap[story.id] ?? []).length === 0 ? (
-                                <p style={{ fontSize: 13, color: "var(--ink-muted)" }}>No sources found.</p>
-                              ) : (
-                                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                                  {(itemsMap[story.id] ?? []).map((item) => (
-                                    <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer"
-                                      style={{ display: "flex", alignItems: "center", gap: 8, textDecoration: "none" }}>
-                                      <span style={{
-                                        fontSize: 12, color: "var(--ink-muted)", background: "var(--plane-sunk)",
-                                        padding: "1px 8px", borderRadius: "var(--r-field)", flexShrink: 0,
-                                      }}>
-                                        {item.source_name}
-                                      </span>
-                                      <span style={{
-                                        fontSize: 13, color: "var(--ink)", flex: 1,
-                                        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                                      }}>
-                                        {highlight(item.title, committed)}
-                                      </span>
-                                    </a>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      }
-                      return rows;
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {!committed && !loading && (
-            <p style={{ color: "var(--ink-muted)", textAlign: "center", paddingTop: 60 }}>
-              Search across all collected stories and article text
-            </p>
-          )}
-        </section>
-
-        {/* AI aside */}
-        {(synthLoading || synthesis) && !loading && (
-          <aside style={{ flex: "1 1 340px", minWidth: 0 }}>
-            <div style={{ ...plane, padding: 20 }}>
-              <h2 style={{ fontSize: 15, fontWeight: 600, marginTop: 0, marginBottom: 12 }}>
-                What your stories say
-              </h2>
-              {synthLoading && !synthesis ? (
-                <p style={{ color: "var(--ink-muted)", fontSize: 14, margin: 0 }}>Analysing results…</p>
-              ) : (
-                <>
-                  <p style={{ fontSize: 14, lineHeight: 1.6, color: "var(--ink)", margin: 0 }}>{synthesis}</p>
-                  <p style={{ marginTop: 12, marginBottom: 0, fontSize: 12, color: "var(--ink-muted)" }}>
-                    AI-generated summary. Verify with the sources above.
-                  </p>
-                </>
-              )}
-            </div>
-          </aside>
+        {query && (
+          <button
+            className="b g x"
+            aria-label="Clear search"
+            onClick={() => {
+              setQuery("");
+              setCommitted("");
+            }}
+          >
+            <svg
+              className="i"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            >
+              <path d="m4 4 8 8M12 4l-8 8" />
+            </svg>
+          </button>
         )}
       </div>
-    </div>
+
+      {/* Filter bar */}
+      <div className="bar" style={{ flexWrap: "wrap" }}>
+        <label>
+          <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>
+            Topic
+          </span>
+          <select
+            className="b"
+            value={watchlistId}
+            onChange={(e) => {
+              setWatchlistId(e.target.value);
+              setCommitted(query);
+            }}
+            style={{ height: 28, padding: "0 8px" }}
+          >
+            <option value="">All topics</option>
+            {watchlist.map((w) => (
+              <option key={w.id} value={String(w.id)}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="s m" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          From
+          <input
+            className="b"
+            type="date"
+            value={fromDate}
+            onChange={(e) => {
+              setFromDate(e.target.value);
+              setCommitted(query);
+            }}
+            style={{ height: 28, padding: "0 8px" }}
+          />
+        </label>
+        <label className="s m" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          to
+          <input
+            className="b"
+            type="date"
+            value={toDate}
+            onChange={(e) => {
+              setToDate(e.target.value);
+              setCommitted(query);
+            }}
+            style={{ height: 28, padding: "0 8px" }}
+          />
+        </label>
+        <span className="sp s m num" aria-live="polite">
+          {committed && !loading
+            ? total > 0
+              ? `${total} ${total === 1 ? "story" : "stories"}`
+              : ""
+            : ""}
+        </span>
+      </div>
+
+      {/* Results scroll area */}
+      <div className="scroll" style={{ flex: 1 }}>
+        <div style={{ maxWidth: 880, margin: "0 auto", padding: "24px 20px 48px" }}>
+          {/* AI summary */}
+          {aiEnabled && (synthesis || synthLoading) && committed && results.length > 0 && (
+            <section
+              aria-label="AI summary"
+              style={{
+                marginBottom: 20,
+                padding: "16px 18px",
+                border: "1px solid #26272b",
+                borderRadius: 9,
+                background: "#141517",
+              }}
+            >
+              <h2
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  fontSize: 12,
+                  fontWeight: 500,
+                  color: "#ff8a5c",
+                  margin: 0,
+                }}
+              >
+                <svg
+                  className="i"
+                  viewBox="0 0 16 16"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M8 2l1.5 4.5L14 8l-4.5 1.5L8 14l-1.5-4.5L2 8l4.5-1.5z" />
+                </svg>
+                Summary of these results
+              </h2>
+              {synthLoading && !synthesis ? (
+                <p style={{ marginTop: 8, fontSize: 14, color: "#a3a7ae" }}>Analysing…</p>
+              ) : (
+                <p style={{ marginTop: 8, fontSize: 14, lineHeight: "22px", color: "#d6d8dc" }}>
+                  {synthesis}
+                </p>
+              )}
+            </section>
+          )}
+
+          {loading && (
+            <p className="m" style={{ padding: "64px 0", textAlign: "center" }}>
+              Searching…
+            </p>
+          )}
+          {!loading && committed && results.length === 0 && (
+            <p className="m" style={{ padding: "64px 0", textAlign: "center" }}>
+              {`Nothing collected matches "${committed}". Try fewer words or another topic.`}
+            </p>
+          )}
+          {!committed && !loading && (
+            <p className="m" style={{ padding: "64px 0", textAlign: "center" }}>
+              Search headlines and article text across every topic.
+            </p>
+          )}
+
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+            {results.map((story) => {
+              const isOpen = expandedId === story.id;
+              const topicNames = story.matched_watchlist_ids
+                .map((id) => watchlistNames[id])
+                .filter(Boolean)
+                .join(", ");
+              const confLabel = CONF_LABEL[story.confidence] ?? story.confidence;
+              const confCls =
+                story.confidence === "widely_reported"
+                  ? "bars b3"
+                  : story.confidence === "multiple"
+                  ? "bars b2"
+                  : "bars b1";
+              return (
+                <li key={story.id} className="hit">
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: 12,
+                      padding: "13px 10px",
+                      borderRadius: 7,
+                    }}
+                  >
+                    <span style={{ paddingTop: 3 }}>
+                      <svg
+                        className={confCls}
+                        viewBox="0 0 14 14"
+                        aria-hidden="true"
+                      >
+                        <rect x="1" y="8" width="3" height="5" rx="1" />
+                        <rect x="5.5" y="5" width="3" height="8" rx="1" />
+                        <rect x="10" y="1" width="3" height="12" rx="1" />
+                      </svg>
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <a
+                        href={`/?story=${story.id}`}
+                        style={{ fontSize: 14, fontWeight: 500 }}
+                      >
+                        {highlight(story.headline, committed)}
+                      </a>
+                      <div
+                        className="s f"
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 7,
+                          marginTop: 3,
+                        }}
+                      >
+                        {topicNames && (
+                          <>
+                            <span
+                              className="dot"
+                              style={{ width: 6, height: 6, background: "#6aa5ff" }}
+                            />
+                            {topicNames} ·{" "}
+                          </>
+                        )}
+                        {confLabel} · {timeAgo(story.updated_at)}
+                      </div>
+                      {isOpen && (
+                        <ul
+                          style={{
+                            marginTop: 10,
+                            paddingLeft: 14,
+                            borderLeft: "1px solid #28292d",
+                            listStyle: "none",
+                          }}
+                        >
+                          {fetchingId === story.id ? (
+                            <li className="m s" style={{ padding: "5px 0" }}>
+                              Loading…
+                            </li>
+                          ) : (
+                            (itemsMap[story.id] ?? []).map((item) => (
+                              <li
+                                key={item.id}
+                                style={{
+                                  display: "flex",
+                                  gap: 10,
+                                  padding: "5px 0",
+                                }}
+                              >
+                                <span className="k" style={{ flexShrink: 0 }}>
+                                  {item.source_name}
+                                </span>
+                                <span className="el m">
+                                  {highlight(item.title, committed)}
+                                </span>
+                              </li>
+                            ))
+                          )}
+                        </ul>
+                      )}
+                    </div>
+                    <button
+                      className="b g"
+                      aria-expanded={isOpen}
+                      onClick={() => void toggleRow(story.id)}
+                      style={{ flexShrink: 0 }}
+                    >
+                      {story.source_count} {story.source_count === 1 ? "source" : "sources"}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    </>
   );
 }

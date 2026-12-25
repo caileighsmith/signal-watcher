@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 
 import type {
   ItemResponse,
@@ -9,7 +10,7 @@ import type {
   WatchlistTemperature,
 } from "@/lib/types";
 import { api } from "@/lib/api";
-import { confidenceStyle } from "@/components/ConfidenceCell";
+import { useAI } from "@/lib/ai-context";
 import {
   type NotifyLevel,
   browserPermission,
@@ -21,8 +22,12 @@ import {
 } from "@/lib/notifications";
 
 const PAGE_SIZE = 50;
-
-// ── Helpers ───────────────────────────────────────────────────────
+const TOPIC_COLORS = ["#6aa5ff", "#f0b34a", "#4cc3d0", "#ec7fb0", "#4fbf8b", "#b79bff"];
+const CONF_NAMES: Record<string, string> = {
+  widely_reported: "Widely reported",
+  multiple: "Multiple sources",
+  unconfirmed: "Unconfirmed",
+};
 
 function fmtTime(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -40,227 +45,22 @@ function fmtAgo(iso: string): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-function confidenceLabel(c: string): string {
-  if (c === "widely_reported") return "Widely reported";
-  if (c === "multiple") return "Multiple";
-  return "Unconfirmed";
-}
-
-function itemKind(item: ItemResponse): "Outlet" | "Post" {
-  return item.source === "bluesky" || item.source === "mastodon" ? "Post" : "Outlet";
-}
-
-// ── Side panel ────────────────────────────────────────────────────
-
-function Panel({
-  story,
-  detail,
-  loading,
-  watchlistNames,
-  onClose,
-}: {
-  story: StoryResponse;
-  detail: StoryWithItems | null;
-  loading: boolean;
-  watchlistNames: Record<number, string>;
-  onClose?: () => void;
-}) {
-  const topic =
-    story.matched_watchlist_ids.length > 0
-      ? (watchlistNames[story.matched_watchlist_ids[0]] ?? "")
-      : "";
-
-  const why = story.classifier_result?.reason ?? null;
-  const keyQuote = story.classifier_result?.key_quote ?? null;
-
-  const sortedItems = detail
-    ? [...detail.items].sort((a, b) => {
-        const ta = a.published_at ?? a.seen_at;
-        const tb = b.published_at ?? b.seen_at;
-        return ta.localeCompare(tb);
-      })
-    : null;
-
+function ConfBars({ conf }: { conf: string }) {
+  const cls =
+    conf === "widely_reported" ? "bars b3" : conf === "multiple" ? "bars b2" : "bars b1";
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 24,
-        padding: 16,
-        borderRadius: "var(--r-plane)",
-        background: "var(--plane)",
-        boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
-      }}
+    <svg
+      className={cls}
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+      style={{ marginTop: 3, flexShrink: 0 }}
     >
-      {/* Mobile close */}
-      {onClose && (
-        <button
-          onClick={onClose}
-          style={{
-            alignSelf: "flex-start",
-            padding: "4px 12px",
-            border: "1px solid var(--border)",
-            borderRadius: "var(--r-pill)",
-            background: "transparent",
-            color: "var(--ink-muted)",
-            fontSize: 13,
-          }}
-        >
-          ← Back
-        </button>
-      )}
-
-      {/* Meta + headline */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {(topic || story.first_seen_at) && (
-          <span style={{ fontSize: 12, lineHeight: "16px", color: "var(--ink-muted)" }}>
-            {[topic, story.first_seen_at ? `first seen ${fmtTime(story.first_seen_at)}` : ""].filter(Boolean).join(" · ")}
-          </span>
-        )}
-        <h2
-          style={{
-            margin: 0,
-            fontSize: 17,
-            lineHeight: "24px",
-            fontWeight: 600,
-            letterSpacing: "-0.01em",
-            color: "var(--ink)",
-          }}
-        >
-          {story.headline}
-        </h2>
-        {why && (
-          <p style={{ margin: 0, fontSize: 15, lineHeight: "22px", fontWeight: 400, color: "var(--ink-muted)" }}>
-            {why}
-          </p>
-        )}
-      </div>
-
-      {/* Trail */}
-      <div>
-        <h3 style={{ margin: "0 0 4px", fontSize: 14, fontWeight: 600, color: "var(--ink)" }}>
-          Where it came from
-        </h3>
-        {loading && (
-          <p style={{ margin: 0, fontSize: 13, color: "var(--ink-muted)" }}>Loading…</p>
-        )}
-        {sortedItems && (
-          <ol style={{ margin: 0, padding: 0, listStyle: "none" }}>
-            {sortedItems.map((item) => {
-              const kind = itemKind(item);
-              return (
-                <li
-                  key={item.id}
-                  style={{
-                    display: "flex",
-                    gap: 12,
-                    padding: "9px 0",
-                    borderBottom: "1px solid var(--line)",
-                  }}
-                >
-                  <span
-                    style={{
-                      flex: "none",
-                      width: 40,
-                      fontWeight: 400,
-                      fontVariantNumeric: "tabular-nums",
-                      color: "var(--ink-muted)",
-                      fontSize: 13,
-                    }}
-                  >
-                    {fmtTime(item.published_at ?? item.seen_at)}
-                  </span>
-                  <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: "var(--ink)" }}>
-                    {item.source_name}
-                  </span>
-                  <span
-                    style={{
-                      flex: "none",
-                      fontWeight: 400,
-                      fontSize: 13,
-                      color: kind === "Outlet" ? "var(--conf-widely-bg)" : "var(--ink-muted)",
-                    }}
-                  >
-                    {kind}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-        {!loading && !sortedItems && (
-          <p style={{ margin: 0, fontSize: 13, color: "var(--ink-muted)" }}>
-            Select to load sources
-          </p>
-        )}
-      </div>
-
-      {/* Extra detail — kept even though design omits them */}
-      {keyQuote && (
-        <div>
-          <h3 style={{ margin: "0 0 6px", fontSize: 14, fontWeight: 600, color: "var(--ink)" }}>
-            Key quote
-          </h3>
-          <p style={{ margin: 0, fontSize: 13, lineHeight: "18px", color: "var(--ink-muted)", fontStyle: "italic" }}>
-            "{keyQuote}"
-          </p>
-        </div>
-      )}
-
-      {story.entities.length > 0 && (
-        <div>
-          <h3 style={{ margin: "0 0 6px", fontSize: 14, fontWeight: 600, color: "var(--ink)" }}>
-            Entities
-          </h3>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {story.entities.map((e) => (
-              <span
-                key={e.name}
-                style={{
-                  padding: "2px 8px",
-                  borderRadius: "var(--r-pill)",
-                  background: "var(--plane-raised)",
-                  color: "var(--ink-muted)",
-                  fontSize: 12,
-                }}
-              >
-                {e.name}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {story.tags.length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-          {story.tags.map((t) => (
-            <span
-              key={t}
-              style={{
-                padding: "2px 8px",
-                borderRadius: "var(--r-pill)",
-                background: "var(--plane-raised)",
-                color: "var(--ink-muted)",
-                fontSize: 12,
-              }}
-            >
-              {t}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {story.is_embargo_release && (
-        <p style={{ margin: 0, fontSize: 12, color: "var(--ink-muted)" }}>
-          Coordinated release detected
-        </p>
-      )}
-    </div>
+      <rect x="1" y="8" width="3" height="5" rx="1" />
+      <rect x="5.5" y="5" width="3" height="8" rx="1" />
+      <rect x="10" y="1" width="3" height="12" rx="1" />
+    </svg>
   );
 }
-
-// ── Main page ─────────────────────────────────────────────────────
 
 export default function LiveFeedPage() {
   interface SilenceBanner {
@@ -276,6 +76,8 @@ export default function LiveFeedPage() {
     story_count: number;
     story_ids: number[];
   }
+
+  const { aiEnabled } = useAI();
 
   // Core data
   const [stories, setStories] = useState<StoryResponse[]>([]);
@@ -296,7 +98,6 @@ export default function LiveFeedPage() {
   const [phonePanelOpen, setPhonePanelOpen] = useState(false);
 
   // Filters
-  const [filterStrength, setFilterStrength] = useState<"all" | "multi">("all");
   const [filterWatchlistId, setFilterWatchlistId] = useState(() =>
     typeof window !== "undefined" ? (localStorage.getItem("sw_filter_watchlist") ?? "") : ""
   );
@@ -305,10 +106,12 @@ export default function LiveFeedPage() {
       ? ((localStorage.getItem("sw_feed_mode") ?? "news") as "news" | "social")
       : "news"
   );
-  const [filterConfidence, setFilterConfidence] = useState(() =>
-    typeof window !== "undefined" ? (localStorage.getItem("sw_filter_confidence") ?? "") : ""
-  );
-  const [sort, setSort] = useState<"sources" | "updated">("sources");
+
+  // New design state
+  const [filterConf, setFilterConf] = useState(0); // 0=all, 1=unconf, 2=multi, 3=widely
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [localTags, setLocalTags] = useState<Record<number, string[]>>({});
+  const [draftTag, setDraftTag] = useState("");
 
   // Export modal
   const [showExportModal, setShowExportModal] = useState(false);
@@ -331,19 +134,22 @@ export default function LiveFeedPage() {
 
   // ── Computed display list ────────────────────────────────────────
   const displayedStories = stories
-    .filter((s) => filterStrength === "all" || s.source_count >= 2)
-    .sort((a, b) => {
-      if (sort === "updated") {
-        return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-      }
-      return b.source_count - a.source_count ||
-        new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-    });
+    .filter((s) => {
+      if (filterConf === 1 && s.confidence !== "unconfirmed") return false;
+      if (filterConf === 2 && s.confidence !== "multiple") return false;
+      if (filterConf === 3 && s.confidence !== "widely_reported") return false;
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        b.source_count - a.source_count ||
+        new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+    );
 
   const selectedStory =
     displayedStories.find((s) => s.id === selectedId) ?? displayedStories[0] ?? null;
 
-  const multiCount = stories.filter((s) => s.source_count >= 2).length;
+  const panelStory = selectedStory;
 
   // ── Fetch detail when selection changes ──────────────────────────
   useEffect(() => {
@@ -351,10 +157,13 @@ export default function LiveFeedPage() {
     if (selectedDetail?.id === selectedStory.id) return;
     setLoadingDetail(true);
     setSelectedDetail(null);
-    api.stories.get(selectedStory.id).then((d) => {
-      setSelectedDetail(d);
-      setLoadingDetail(false);
-    }).catch(() => setLoadingDetail(false));
+    api.stories
+      .get(selectedStory.id)
+      .then((d) => {
+        setSelectedDetail(d);
+        setLoadingDetail(false);
+      })
+      .catch(() => setLoadingDetail(false));
   }, [selectedStory?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Notifications bootstrap ──────────────────────────────────────
@@ -379,20 +188,22 @@ export default function LiveFeedPage() {
     saveLevel(level);
     setNotifyLevelState(level);
     notifyLevelRef.current = level;
+    setNotifyOpen(false);
   }
 
-  useEffect(() => { feedModeRef.current = feedMode; }, [feedMode]);
+  useEffect(() => {
+    feedModeRef.current = feedMode;
+  }, [feedMode]);
 
   // ── Load stories ─────────────────────────────────────────────────
   useEffect(() => {
     let cancelled = false;
-    filterRef.current = { confidence: filterConfidence, watchlistId: filterWatchlistId };
+    filterRef.current = { confidence: "", watchlistId: filterWatchlistId };
 
     const params: Record<string, string> = {
       limit: String(PAGE_SIZE),
       story_type: feedMode,
     };
-    if (filterConfidence) params.confidence = filterConfidence;
     if (filterWatchlistId) params.watchlist_id = filterWatchlistId;
 
     setError(null);
@@ -411,8 +222,10 @@ export default function LiveFeedPage() {
         setError(String(e));
       });
 
-    return () => { cancelled = true; };
-  }, [filterConfidence, filterWatchlistId, feedMode]);
+    return () => {
+      cancelled = true;
+    };
+  }, [filterWatchlistId, feedMode]);
 
   // ── Watchlist + temperature ──────────────────────────────────────
   async function fetchTemperature() {
@@ -421,7 +234,9 @@ export default function LiveFeedPage() {
       const map: Record<number, WatchlistTemperature> = {};
       for (const t of temps) map[t.watchlist_id] = t;
       setTemperatureMap(map);
-    } catch { /* non-critical */ }
+    } catch {
+      /* non-critical */
+    }
   }
 
   useEffect(() => {
@@ -456,9 +271,8 @@ export default function LiveFeedPage() {
         notifiedRef.current.add(story.id);
       }
 
-      const { confidence, watchlistId } = filterRef.current;
+      const { watchlistId } = filterRef.current;
       if (story.story_type !== feedModeRef.current) return;
-      if (confidence && story.confidence !== confidence) return;
       if (watchlistId && !story.matched_watchlist_ids.includes(Number(watchlistId))) return;
 
       setStories((prev) =>
@@ -466,7 +280,6 @@ export default function LiveFeedPage() {
           ? prev.map((s) => (s.id === story.id ? story : s))
           : [story, ...prev]
       );
-      // Refresh selected detail if the updated story is selected
       setSelectedDetail((prev) => (prev?.id === story.id ? null : prev));
     };
 
@@ -513,7 +326,6 @@ export default function LiveFeedPage() {
       until: cursorRef.current,
       story_type: feedMode,
     };
-    if (filterConfidence) params.confidence = filterConfidence;
     if (filterWatchlistId) params.watchlist_id = filterWatchlistId;
     try {
       const { stories: older } = await api.stories.list(params);
@@ -534,299 +346,122 @@ export default function LiveFeedPage() {
     setPhonePanelOpen(true);
   }
 
+  // ── Grouped stories ──────────────────────────────────────────────
+  const grouped = (["widely_reported", "multiple", "unconfirmed"] as const)
+    .map((c) => ({
+      conf: c,
+      rows: displayedStories.filter((s) => s.confidence === c),
+    }))
+    .filter((g) => g.rows.length > 0);
+
+  // ── Panel helpers ────────────────────────────────────────────────
+  const panelTopic =
+    panelStory && panelStory.matched_watchlist_ids.length > 0
+      ? (watchlistNames[panelStory.matched_watchlist_ids[0]] ?? "")
+      : "";
+
+  const sortedItems = selectedDetail
+    ? [...selectedDetail.items].sort((a, b) => {
+        const ta = a.published_at ?? a.seen_at;
+        const tb = b.published_at ?? b.seen_at;
+        return ta.localeCompare(tb);
+      })
+    : null;
+
   // ── Render ───────────────────────────────────────────────────────
-
-  const panelStory = selectedStory;
-
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-
-      {/* ── Title ───────────────────────────────────────────────── */}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "flex-end",
-          justifyContent: "space-between",
-          gap: 16,
-        }}
-      >
-        <div style={{ flex: "1 1 340px" }}>
-          <h1
-            style={{
-              margin: 0,
-              fontSize: 28,
-              lineHeight: "34px",
-              fontWeight: 600,
-              letterSpacing: "-0.02em",
-              color: "var(--ink)",
-            }}
-          >
-            {multiCount === 1
-              ? "1 story has a second outlet"
-              : `${multiCount} stories have a second outlet`}
-          </h1>
-          <p
-            style={{
-              margin: "4px 0 0",
-              fontSize: 15,
-              lineHeight: "22px",
-              fontWeight: 400,
-              color: "var(--ink-muted)",
-            }}
-          >
-            {displayedStories.length === stories.length
-              ? `${stories.length} news stories`
-              : `The ${displayedStories.length} strongest of ${stories.length} news stories`}
-            {". Reposts and aggregators don't count as outlets."}
-          </p>
-        </div>
-
-        {/* Filters */}
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
-          {/* Corroboration */}
-          <div
-            className="glass"
-            role="group"
-            aria-label="Corroboration"
-            style={{ display: "flex", gap: 4, padding: 4, borderRadius: "var(--r-pill)" }}
-          >
-            {(["all", "multi"] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                aria-pressed={filterStrength === v}
-                onClick={() => setFilterStrength(v)}
-                style={{
-                  height: 40,
-                  padding: "0 16px",
-                  border: 0,
-                  borderRadius: "var(--r-pill)",
-                  background: filterStrength === v ? "var(--glass-selected)" : "transparent",
-                  color: "var(--ink)",
-                  fontWeight: 500,
-                }}
-              >
-                {v === "all" ? "All news" : "2+ outlets"}
-              </button>
-            ))}
-          </div>
-
-          {/* Topic chips */}
-          {watchlistEntries.length > 0 && (
-            <div
-              className="glass"
-              role="group"
-              aria-label="Watchlist topic"
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 4,
-                padding: 4,
-                borderRadius: "var(--r-panel)",
-              }}
-            >
-              <button
-                type="button"
-                aria-pressed={filterWatchlistId === ""}
-                onClick={() => {
-                  setFilterWatchlistId("");
-                  localStorage.removeItem("sw_filter_watchlist");
-                }}
-                style={{
-                  height: 40,
-                  padding: "0 16px",
-                  border: 0,
-                  borderRadius: "var(--r-pill)",
-                  background: filterWatchlistId === "" ? "var(--glass-selected)" : "transparent",
-                  color: "var(--ink)",
-                  fontWeight: 500,
-                }}
-              >
-                All topics
-              </button>
-              {watchlistEntries.map((e) => {
-                const temp = temperatureMap[e.id];
-                const active = filterWatchlistId === String(e.id);
-                return (
-                  <button
-                    key={e.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      const next = active ? "" : String(e.id);
-                      setFilterWatchlistId(next);
-                      localStorage.setItem("sw_filter_watchlist", next);
-                    }}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      height: 40,
-                      padding: "0 16px",
-                      border: 0,
-                      borderRadius: "var(--r-pill)",
-                      background: active ? "var(--glass-selected)" : "transparent",
-                      color: "var(--ink)",
-                      fontWeight: 500,
-                    }}
-                  >
-                    {temp?.ratio > 2 && (
-                      <span
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: "50%",
-                          background: "var(--danger-fill)",
-                          flexShrink: 0,
-                        }}
-                        title="Hot topic"
-                      />
-                    )}
-                    {temp?.ratio < 0.3 && (
-                      <span
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: "50%",
-                          background: "var(--accent-ink)",
-                          flexShrink: 0,
-                        }}
-                        title="Cold topic"
-                      />
-                    )}
-                    {e.name}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ── Toolbar (kept features not in design) ───────────────── */}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: 12,
-          fontSize: 13,
-          color: "var(--ink-muted)",
-        }}
-      >
-        {/* Live indicator (phone) */}
-        <span
-          style={{ display: "flex", alignItems: "center", gap: 6 }}
-          className="md:hidden"
-        >
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: "50%",
-              background: connected ? "var(--conf-widely-bg)" : "var(--border)",
-            }}
-          />
-          {connected ? "Live" : "Disconnected"}
-        </span>
-
-        {/* News / Social toggle */}
-        <div
-          style={{
-            display: "flex",
-            gap: 2,
-            padding: 2,
-            borderRadius: "var(--r-field)",
-            background: "var(--plane)",
-          }}
-        >
+    <>
+      {/* Bar */}
+      <div className="bar">
+        <h1>Feed</h1>
+        <div className="seg">
           {(["news", "social"] as const).map((mode) => (
             <button
               key={mode}
+              className={feedMode === mode ? "on" : ""}
               onClick={() => {
                 setFeedMode(mode);
                 localStorage.setItem("sw_feed_mode", mode);
-              }}
-              style={{
-                padding: "4px 10px",
-                border: 0,
-                borderRadius: 8,
-                background: feedMode === mode ? "var(--plane-raised)" : "transparent",
-                color: feedMode === mode ? "var(--ink)" : "var(--ink-muted)",
-                fontWeight: 500,
-                fontSize: 13,
               }}
             >
               {mode === "news" ? "News" : "Social"}
             </button>
           ))}
         </div>
-
-        {/* Confidence filter */}
-        <select
-          value={filterConfidence}
-          onChange={(e) => {
-            setFilterConfidence(e.target.value);
-            localStorage.setItem("sw_filter_confidence", e.target.value);
-          }}
+        <span
           style={{
-            padding: "4px 8px",
-            borderRadius: "var(--r-field)",
-            background: "var(--plane)",
-            border: "none",
-            color: "var(--ink-muted)",
-            fontSize: 13,
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+            fontSize: 12,
+            color: connected ? "#4fbf8b" : "#8b8f97",
           }}
         >
-          <option value="">All confidence</option>
-          <option value="unconfirmed">Unconfirmed</option>
-          <option value="multiple">Multiple</option>
-          <option value="widely_reported">Widely reported</option>
-        </select>
-
-        {/* Alert threshold */}
-        {notifyPermission !== "unsupported" && notifyPermission !== "denied" && (
-          <select
-            value={notifyLevel}
-            onChange={(e) => void handleNotifyLevel(e.target.value as NotifyLevel)}
+          <span
             style={{
-              padding: "4px 8px",
-              borderRadius: "var(--r-field)",
-              background: "var(--plane)",
-              border: "none",
-              color: "var(--ink-muted)",
-              fontSize: 13,
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              background: connected ? "#4fbf8b" : "#8b8f97",
             }}
-          >
-            <option value="off">Alerts off</option>
-            <option value="multiple">Alert: 2+ sources</option>
-            <option value="widely_reported">Alert: 3+ sources</option>
-          </select>
+          />
+          {connected ? "Live" : "Off"}
+        </span>
+        <span className="sp" />
+        {/* Notify button */}
+        {notifyPermission !== "unsupported" && notifyPermission !== "denied" && (
+          <div style={{ position: "relative" }}>
+            <button className="b g" onClick={() => setNotifyOpen((o) => !o)}>
+              <svg
+                className="i"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3zM6.5 14h3" />
+              </svg>
+              {notifyLevel === "off"
+                ? "Notify"
+                : notifyLevel === "multiple"
+                ? "2+ sources"
+                : "Widely reported"}
+            </button>
+            {notifyOpen && (
+              <div className="pop" style={{ top: 38, right: 0, width: 220 }}>
+                <p className="s f" style={{ padding: "4px 8px 6px" }}>
+                  Notify me in this browser
+                </p>
+                {(["off", "multiple", "widely_reported"] as const).map((l) => (
+                  <button
+                    key={l}
+                    style={{ display: "flex", width: "100%", padding: "7px 12px" }}
+                    onClick={() => void handleNotifyLevel(l)}
+                  >
+                    <span style={{ flex: 1 }}>
+                      {l === "off"
+                        ? "Off"
+                        : l === "multiple"
+                        ? "Multiple sources"
+                        : "Widely reported"}
+                    </span>
+                    {notifyLevel === l && (
+                      <span style={{ color: "#ff8a5c" }}>✓</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
-        {notifyPermission === "denied" && (
-          <span style={{ color: "var(--ink-muted)", fontSize: 12 }}>
-            Alerts blocked — allow in browser settings
-          </span>
-        )}
-
-        {/* Export */}
-        <button
-          onClick={() => setShowExportModal(true)}
-          style={{
-            padding: "4px 10px",
-            border: "1px solid var(--line)",
-            borderRadius: "var(--r-field)",
-            background: "transparent",
-            color: "var(--ink-muted)",
-            fontSize: 13,
-          }}
-        >
-          Export CSV
+        <button className="b" onClick={() => setShowExportModal(true)}>
+          Export
         </button>
       </div>
 
-      {/* ── Banners ──────────────────────────────────────────────── */}
+      {/* Banners */}
       {trendAlerts.map((alert) => (
         <div
           key={alert.id}
@@ -835,16 +470,17 @@ export default function LiveFeedPage() {
             alignItems: "center",
             justifyContent: "space-between",
             padding: "10px 16px",
-            borderRadius: "var(--r-plane)",
-            background: "var(--plane)",
-            border: "1px solid var(--accent)",
-            fontSize: 14,
-            color: "var(--accent-ink)",
+            flexShrink: 0,
+            background: "#141210",
+            borderBottom: "1px solid #ff8a5c44",
+            fontSize: 13,
+            color: "#ffc2a8",
           }}
         >
           <span>
-            Trending: <strong style={{ color: "var(--ink)" }}>{alert.entity_name}</strong>
-            {" "}mentioned in {alert.story_count} stories in the last 2 hours
+            Trending:{" "}
+            <strong style={{ color: "#eeeff1" }}>{alert.entity_name}</strong> mentioned in{" "}
+            {alert.story_count} stories in the last 2 hours
           </span>
           <button
             onClick={() => setTrendAlerts((prev) => prev.filter((a) => a.id !== alert.id))}
@@ -852,7 +488,7 @@ export default function LiveFeedPage() {
               marginLeft: 16,
               border: 0,
               background: "transparent",
-              color: "var(--ink-muted)",
+              color: "#8b8f97",
               fontSize: 18,
               lineHeight: 1,
             }}
@@ -861,7 +497,6 @@ export default function LiveFeedPage() {
           </button>
         </div>
       ))}
-
       {silenceAlerts.map((alert) => (
         <div
           key={alert.id}
@@ -870,17 +505,17 @@ export default function LiveFeedPage() {
             alignItems: "center",
             justifyContent: "space-between",
             padding: "10px 16px",
-            borderRadius: "var(--r-plane)",
-            background: "var(--plane)",
-            border: "1px solid var(--border)",
-            fontSize: 14,
-            color: "var(--ink-muted)",
+            flexShrink: 0,
+            background: "#0f1011",
+            borderBottom: "1px solid #1c1d20",
+            fontSize: 13,
+            color: "#8b8f97",
           }}
         >
           <span>
             No new stories for{" "}
-            <strong style={{ color: "var(--ink)" }}>{alert.watchlist_name}</strong>
-            {" "}— usually sees ~{Math.round(alert.avg_daily)}/day
+            <strong style={{ color: "#eeeff1" }}>{alert.watchlist_name}</strong> — usually sees ~
+            {Math.round(alert.avg_daily)}/day
           </span>
           <button
             onClick={() => setSilenceAlerts((prev) => prev.filter((a) => a.id !== alert.id))}
@@ -888,7 +523,7 @@ export default function LiveFeedPage() {
               marginLeft: 16,
               border: 0,
               background: "transparent",
-              color: "var(--ink-muted)",
+              color: "#8b8f97",
               fontSize: 18,
               lineHeight: 1,
             }}
@@ -897,460 +532,580 @@ export default function LiveFeedPage() {
           </button>
         </div>
       ))}
-
       {error && (
         <div
           style={{
             padding: "10px 16px",
-            borderRadius: "var(--r-plane)",
-            background: "var(--plane)",
-            border: "1px solid var(--danger-fill)",
-            fontSize: 14,
-            color: "var(--danger-text)",
+            flexShrink: 0,
+            background: "#0f1011",
+            borderBottom: "1px solid #c9344344",
+            fontSize: 13,
+            color: "#f17171",
           }}
         >
-          Could not load data: {error}. Is the backend running at http://127.0.0.1:8000?
+          Could not load data: {error}
         </div>
       )}
 
-      {/* ── Empty state ──────────────────────────────────────────── */}
-      {displayedStories.length === 0 && !error && initialLoadedRef.current && (
-        <p style={{ fontSize: 15, color: "var(--ink-muted)", margin: 0 }}>
-          {feedMode === "social"
-            ? "No social signals yet — Bluesky posts matching your watchlist will appear here."
-            : "No stories yet. Start the backend and wait for items, or run make demo to inject fixtures."}
-        </p>
-      )}
-
-      {/* ── Desktop: table + side panel ─────────────────────────── */}
-      {feedMode === "news" && displayedStories.length > 0 && (
-        <div
-          className="hidden md:flex"
-          style={{ flexWrap: "wrap", alignItems: "flex-start", gap: 16 }}
-        >
-          {/* Table */}
-          <section
-            aria-label="Stories"
-            style={{
-              flex: "999 1 640px",
-              minWidth: 0,
-              overflowX: "auto",
-              borderRadius: "var(--r-plane)",
-              background: "var(--plane)",
-              boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
-            }}
-          >
-            <table className="feed-table">
-              <thead>
-                <tr>
-                  <th
-                    scope="col"
-                    style={{
-                      width: "15%",
-                      padding: "9px 12px",
-                      background: "var(--plane-raised)",
-                      fontWeight: 500,
-                      color: "var(--ink-muted)",
-                      textAlign: "left",
-                    }}
-                  >
-                    Confidence
-                  </th>
-                  <th
-                    scope="col"
-                    style={{
-                      width: "49%",
-                      padding: "9px 12px",
-                      background: "var(--plane-raised)",
-                      fontWeight: 500,
-                      color: "var(--ink-muted)",
-                      textAlign: "left",
-                    }}
-                  >
-                    Story
-                  </th>
-                  <th
-                    scope="col"
-                    aria-sort={sort === "sources" ? "descending" : "none"}
-                    style={{
-                      width: "10%",
-                      padding: "3px 12px",
-                      background: "var(--plane-raised)",
-                      fontWeight: 500,
-                      textAlign: "left",
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSort("sources")}
-                      style={{
-                        height: 32,
-                        padding: 0,
-                        border: 0,
-                        background: "transparent",
-                        color: sort === "sources" ? "var(--accent-ink)" : "var(--ink-muted)",
-                        fontWeight: 500,
-                        fontSize: 14,
-                      }}
-                    >
-                      Sources {sort === "sources" ? "↓" : ""}
-                    </button>
-                  </th>
-                  <th
-                    scope="col"
-                    style={{
-                      width: "15%",
-                      padding: "9px 12px",
-                      background: "var(--plane-raised)",
-                      fontWeight: 500,
-                      color: "var(--ink-muted)",
-                      textAlign: "left",
-                    }}
-                  >
-                    Topic
-                  </th>
-                  <th
-                    scope="col"
-                    aria-sort={sort === "updated" ? "descending" : "none"}
-                    style={{
-                      width: "11%",
-                      padding: "3px 12px",
-                      background: "var(--plane-raised)",
-                      fontWeight: 500,
-                      textAlign: "left",
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSort("updated")}
-                      style={{
-                        height: 32,
-                        padding: 0,
-                        border: 0,
-                        background: "transparent",
-                        color: sort === "updated" ? "var(--accent-ink)" : "var(--ink-muted)",
-                        fontWeight: 500,
-                        fontSize: 14,
-                      }}
-                    >
-                      Updated {sort === "updated" ? "↓" : ""}
-                    </button>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {displayedStories.map((story) => {
-                  const isSelected = story.id === (selectedStory?.id ?? null);
-                  const rowBg = isSelected ? "var(--plane-raised)" : "var(--plane)";
-                  const confStyle = confidenceStyle(story.confidence);
-                  const topic =
-                    story.matched_watchlist_ids.length > 0
-                      ? (watchlistNames[story.matched_watchlist_ids[0]] ?? "")
-                      : "";
-
-                  return (
-                    <tr key={story.id}>
-                      {/* Confidence */}
-                      <td
-                        style={{
-                          padding: "9px 12px",
-                          borderBottom: "1px solid var(--line)",
-                          background: confStyle.background || rowBg,
-                          color: confStyle.color,
-                          fontWeight: 500,
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {confidenceLabel(story.confidence)}
-                      </td>
-
-                      {/* Headline + subline */}
-                      <th
-                        scope="row"
-                        style={{
-                          padding: "7px 12px",
-                          borderBottom: "1px solid var(--line)",
-                          background: rowBg,
-                          fontWeight: 400,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => selectStory(story.id)}
-                          aria-pressed={isSelected}
-                          style={{
-                            display: "block",
-                            width: "100%",
-                            minHeight: 24,
-                            padding: 0,
-                            border: 0,
-                            background: "transparent",
-                            color: "var(--ink)",
-                            textAlign: "left",
-                            fontWeight: 500,
-                            fontSize: 14,
-                            cursor: "pointer",
-                          }}
-                        >
-                          {story.headline}
-                        </button>
-                        <span
-                          style={{
-                            display: "block",
-                            marginTop: 2,
-                            fontSize: 12,
-                            lineHeight: "16px",
-                            color: "var(--ink-muted)",
-                          }}
-                        >
-                          {fmtAgo(story.updated_at)}
-                        </span>
-                      </th>
-
-                      {/* Source count */}
-                      <td
-                        style={{
-                          padding: "9px 12px",
-                          borderBottom: "1px solid var(--line)",
-                          background: rowBg,
-                          fontSize: 17,
-                          fontWeight: 600,
-                          color: "var(--ink)",
-                        }}
-                      >
-                        {story.source_count}
-                      </td>
-
-                      {/* Topic */}
-                      <td
-                        style={{
-                          padding: "9px 12px",
-                          borderBottom: "1px solid var(--line)",
-                          background: rowBg,
-                          fontWeight: 400,
-                          color: "var(--ink-muted)",
-                          fontSize: 13,
-                        }}
-                      >
-                        {topic}
-                      </td>
-
-                      {/* Updated */}
-                      <td
-                        style={{
-                          padding: "9px 12px",
-                          borderBottom: "1px solid var(--line)",
-                          background: rowBg,
-                          fontWeight: 400,
-                          color: "var(--ink-muted)",
-                          fontSize: 13,
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {fmtTime(story.updated_at)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-
-            {/* Load more */}
-            {hasMore && (
-              <div style={{ padding: "16px 12px" }}>
-                <button
-                  onClick={handleLoadMore}
-                  disabled={loadingMore}
-                  style={{
-                    padding: "8px 20px",
-                    border: "1px solid var(--line)",
-                    borderRadius: "var(--r-pill)",
-                    background: "transparent",
-                    color: "var(--ink-muted)",
-                    fontSize: 13,
-                    opacity: loadingMore ? 0.5 : 1,
-                  }}
-                >
-                  {loadingMore ? "Loading…" : "Load more"}
-                </button>
-              </div>
-            )}
-          </section>
-
-          {/* Side panel */}
-          {panelStory && (
-            <aside
-              aria-label="Selected story"
-              style={{ flex: "1 1 340px", minWidth: 0 }}
-            >
-              <Panel
-                story={panelStory}
-                detail={selectedDetail}
-                loading={loadingDetail}
-                watchlistNames={watchlistNames}
-              />
-            </aside>
-          )}
-        </div>
-      )}
-
-      {/* ── Phone: card list ─────────────────────────────────────── */}
-      {feedMode === "news" && displayedStories.length > 0 && (
-        <div className="md:hidden">
-          <ul
-            style={{
-              margin: 0,
-              padding: 0,
-              listStyle: "none",
-              overflow: "hidden",
-              borderRadius: "var(--r-plane)",
-              background: "var(--plane)",
-              boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
-            }}
-          >
-            {displayedStories.map((story) => {
-              const confStyle = confidenceStyle(story.confidence);
-              const topic =
-                story.matched_watchlist_ids.length > 0
-                  ? (watchlistNames[story.matched_watchlist_ids[0]] ?? "")
-                  : "";
-
-              return (
-                <li
-                  key={story.id}
-                  style={{ display: "flex", borderBottom: "1px solid var(--line)" }}
-                >
-                  {/* Count badge */}
-                  <span
-                    style={{
-                      flexShrink: 0,
-                      width: 52,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      background: confStyle.background || "transparent",
-                      color: confStyle.background ? confStyle.color : "var(--ink-muted)",
-                      fontSize: 17,
-                      fontWeight: 600,
-                      ...(story.confidence === "unconfirmed"
-                        ? { borderRight: "1px solid var(--line)", boxSizing: "border-box" }
-                        : {}),
-                    }}
-                  >
-                    {story.source_count}
-                  </span>
-
-                  {/* Text */}
-                  <button
-                    type="button"
-                    onClick={() => selectStory(story.id)}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      padding: 12,
-                      border: 0,
-                      background: "transparent",
-                      textAlign: "left",
-                      cursor: "pointer",
-                    }}
-                  >
-                    <span
-                      style={{
-                        display: "block",
-                        color: "var(--ink)",
-                        fontWeight: 500,
-                        fontSize: 14,
-                        lineHeight: "20px",
-                      }}
-                    >
-                      {story.headline}
-                    </span>
-                    <span
-                      style={{
-                        display: "block",
-                        marginTop: 4,
-                        fontSize: 12,
-                        lineHeight: "16px",
-                        color: "var(--ink-muted)",
-                      }}
-                    >
-                      {[confidenceLabel(story.confidence), topic, fmtTime(story.updated_at)]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-
-          {hasMore && (
-            <div style={{ marginTop: 12, textAlign: "center" }}>
-              <button
-                onClick={handleLoadMore}
-                disabled={loadingMore}
-                style={{
-                  padding: "8px 20px",
-                  border: "1px solid var(--line)",
-                  borderRadius: "var(--r-pill)",
-                  background: "transparent",
-                  color: "var(--ink-muted)",
-                  fontSize: 13,
-                }}
-              >
-                {loadingMore ? "Loading…" : "Load more"}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Social feed */}
-      {feedMode === "social" && displayedStories.length > 0 && (
-        <div
+      {/* Three-column layout */}
+      <div className="cols" style={{ flex: 1 }}>
+        {/* Column 1: Story list */}
+        <section
+          aria-label="Stories"
           style={{
+            width: 392,
+            flexShrink: 0,
+            borderRight: "1px solid #1c1d20",
             display: "flex",
             flexDirection: "column",
-            gap: 6,
-            overflow: "hidden",
-            borderRadius: "var(--r-plane)",
           }}
         >
-          {displayedStories.map((story) => (
-            <div
-              key={story.id}
-              style={{
-                padding: "10px 14px",
-                borderRadius: "var(--r-plane)",
-                background: "var(--plane)",
+          {/* Mini toolbar */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "10px 12px",
+              flexShrink: 0,
+              borderBottom: "1px solid #1c1d20",
+            }}
+          >
+            <div className="seg">
+              <button
+                className={filterConf === 0 ? "on" : ""}
+                onClick={() => setFilterConf(0)}
+              >
+                All
+              </button>
+              <button
+                className={filterConf === 1 ? "on" : ""}
+                onClick={() => setFilterConf(1)}
+                aria-label="Unconfirmed"
+              >
+                <ConfBars conf="unconfirmed" />
+              </button>
+              <button
+                className={filterConf === 2 ? "on" : ""}
+                onClick={() => setFilterConf(2)}
+                aria-label="Multiple sources"
+              >
+                <ConfBars conf="multiple" />
+              </button>
+              <button
+                className={filterConf === 3 ? "on" : ""}
+                onClick={() => setFilterConf(3)}
+                aria-label="Widely reported"
+              >
+                <ConfBars conf="widely_reported" />
+              </button>
+            </div>
+            <select
+              className="b sp"
+              style={{ maxWidth: 128, height: 28, padding: "0 8px" }}
+              value={filterWatchlistId}
+              onChange={(e) => {
+                setFilterWatchlistId(e.target.value);
+                localStorage.setItem("sw_filter_watchlist", e.target.value);
               }}
             >
-              <p style={{ margin: 0, fontSize: 14, color: "var(--ink)" }}>{story.headline}</p>
-              <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--ink-muted)" }}>
-                {story.source_count} post{story.source_count !== 1 ? "s" : ""} · no news corroboration · {fmtAgo(story.updated_at)}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
+              <option value="">All topics</option>
+              {watchlistEntries.map((e) => (
+                <option key={e.id} value={String(e.id)}>
+                  {e.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
-      {/* ── Phone panel overlay ───────────────────────────────── */}
+          {/* Story rows */}
+          <div className="scroll" style={{ flex: 1, padding: "0 6px 8px" }}>
+            {feedMode === "news" && (
+              <>
+                {displayedStories.length === 0 && initialLoadedRef.current && (
+                  <p className="m" style={{ padding: "32px 12px" }}>
+                    No stories match.{" "}
+                    {filterConf !== 0 || filterWatchlistId ? (
+                      <button
+                        onClick={() => {
+                          setFilterConf(0);
+                          setFilterWatchlistId("");
+                          localStorage.removeItem("sw_filter_watchlist");
+                        }}
+                        style={{ color: "#ff8a5c", background: "none", border: 0, padding: 0, cursor: "pointer" }}
+                      >
+                        Clear filters
+                      </button>
+                    ) : null}
+                  </p>
+                )}
+                {grouped.map((group) => (
+                  <div key={group.conf}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "12px 12px 6px",
+                      }}
+                    >
+                      <h2 style={{ fontSize: 12, fontWeight: 500, color: "#c3c6cc", margin: 0 }}>
+                        {CONF_NAMES[group.conf]}
+                      </h2>
+                      <span className="s f num">{group.rows.length}</span>
+                    </div>
+                    <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                      {group.rows.map((story) => {
+                        const isOn = story.id === (panelStory?.id ?? null);
+                        const wIdx = watchlistEntries.findIndex((e) =>
+                          story.matched_watchlist_ids.includes(e.id)
+                        );
+                        const topicColor = TOPIC_COLORS[wIdx % TOPIC_COLORS.length] ?? "#6aa5ff";
+                        const topic =
+                          story.matched_watchlist_ids.length > 0
+                            ? (watchlistNames[story.matched_watchlist_ids[0]] ?? "")
+                            : "";
+                        return (
+                          <li key={story.id}>
+                            <button
+                              type="button"
+                              className={isOn ? "row on" : "row"}
+                              onClick={() => selectStory(story.id)}
+                            >
+                              <ConfBars conf={story.confidence} />
+                              <span style={{ flex: 1, minWidth: 0 }}>
+                                <span
+                                  className="el"
+                                  style={{ display: "block", fontWeight: 500 }}
+                                >
+                                  {story.headline}
+                                </span>
+                                <span
+                                  className="s f"
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 6,
+                                    marginTop: 1,
+                                  }}
+                                >
+                                  {topic && (
+                                    <span
+                                      className="dot"
+                                      style={{
+                                        width: 6,
+                                        height: 6,
+                                        background: topicColor,
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                  )}
+                                  {topic ? `${topic} · ` : ""}
+                                  {story.source_count}{" "}
+                                  {story.source_count === 1 ? "source" : "sources"}
+                                </span>
+                              </span>
+                              <span className="s f num" style={{ flexShrink: 0 }}>
+                                {fmtAgo(story.updated_at)}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+                {hasMore && (
+                  <div style={{ padding: "12px 12px 4px" }}>
+                    <button
+                      onClick={() => void handleLoadMore()}
+                      disabled={loadingMore}
+                      className="b g"
+                    >
+                      {loadingMore ? "Loading…" : "Load more"}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {feedMode === "social" && (
+              <>
+                {displayedStories.length === 0 && initialLoadedRef.current && (
+                  <p className="m" style={{ padding: "32px 12px" }}>
+                    No social signals yet — Bluesky posts matching your watchlist will appear here.
+                  </p>
+                )}
+                {displayedStories.map((story) => (
+                  <button
+                    key={story.id}
+                    type="button"
+                    className={story.id === (panelStory?.id ?? null) ? "row on" : "row"}
+                    onClick={() => selectStory(story.id)}
+                  >
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span className="el" style={{ display: "block", fontWeight: 500 }}>
+                        {story.headline}
+                      </span>
+                      <span className="s f" style={{ marginTop: 1 }}>
+                        {story.source_count} post{story.source_count !== 1 ? "s" : ""} ·{" "}
+                        {fmtAgo(story.updated_at)}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* Column 2: Article reader */}
+        <article
+          className="scroll"
+          style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}
+        >
+          {!panelStory && (
+            <div
+              style={{
+                flex: 1,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#8b8f97",
+                fontSize: 14,
+              }}
+            >
+              Select a story
+            </div>
+          )}
+
+          {panelStory && (
+            <>
+              {/* Inner bar */}
+              <div className="bar" style={{ borderColor: "#17181a", flexShrink: 0 }}>
+                <span className="m">{panelTopic}</span>
+                {panelTopic && <span className="f">/</span>}
+                <span className="num">#{panelStory.id}</span>
+                <span className="sp" />
+                <Link href="/intel/timeline" className="b g">
+                  View on timeline
+                </Link>
+              </div>
+
+              {/* Content */}
+              <div style={{ padding: "28px 32px 40px", maxWidth: 720, width: "100%" }}>
+                <h2
+                  style={{
+                    fontSize: 22,
+                    lineHeight: "29px",
+                    fontWeight: 600,
+                    letterSpacing: "-.018em",
+                    margin: 0,
+                  }}
+                >
+                  {panelStory.headline}
+                </h2>
+
+                {/* Tags */}
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 6,
+                    marginTop: 14,
+                  }}
+                >
+                  <span className="t" style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                    <ConfBars conf={panelStory.confidence} />
+                    {CONF_NAMES[panelStory.confidence]}
+                  </span>
+                  {panelStory.classifier_result?.intent ? (
+                    <span className="t">{panelStory.classifier_result.intent}</span>
+                  ) : null}
+                </div>
+
+                {/* AI reason */}
+                {aiEnabled && panelStory.classifier_result?.reason && (
+                  <p
+                    style={{
+                      marginTop: 20,
+                      fontSize: 14,
+                      lineHeight: "22px",
+                      color: "#c3c6cc",
+                    }}
+                  >
+                    {panelStory.classifier_result.reason}
+                  </p>
+                )}
+
+                {/* Sources */}
+                <h3 style={{ marginTop: 32, fontSize: 13, fontWeight: 500, margin: "32px 0 0" }}>
+                  Sources{" "}
+                  <span className="f num" style={{ fontWeight: 400 }}>
+                    {panelStory.source_count}
+                  </span>
+                </h3>
+                {loadingDetail && (
+                  <p className="m s" style={{ marginTop: 8 }}>
+                    Loading…
+                  </p>
+                )}
+                {sortedItems && (
+                  <ul
+                    style={{
+                      marginTop: 8,
+                      borderTop: "1px solid #1c1d20",
+                      listStyle: "none",
+                      padding: 0,
+                      margin: "8px 0 0",
+                    }}
+                  >
+                    {sortedItems.map((item: ItemResponse) => (
+                      <li
+                        key={item.id}
+                        style={{ padding: "11px 0", borderBottom: "1px solid #1c1d20" }}
+                      >
+                        <div style={{ display: "flex", gap: 12 }}>
+                          <span style={{ flex: 1, minWidth: 0, fontWeight: 500, fontSize: 14 }}>
+                            {item.title}
+                          </span>
+                          <span className="s f num">
+                            {fmtTime(item.published_at ?? item.seen_at)}
+                          </span>
+                        </div>
+                        <div
+                          className="s"
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: "4px 8px",
+                            marginTop: 4,
+                          }}
+                        >
+                          <span className="m">{item.source_name}</span>
+                          <span className="f">
+                            {item.source === "bluesky" || item.source === "mastodon"
+                              ? "Social, not counted"
+                              : "News outlet"}
+                          </span>
+                          {panelStory.matched_watchlist_ids
+                            .map((wid) => watchlistNames[wid])
+                            .filter(Boolean)
+                            .map((kw) => (
+                              <span key={kw} className="k">
+                                {kw}
+                              </span>
+                            ))}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {/* Activity */}
+                <h3 style={{ marginTop: 32, fontSize: 13, fontWeight: 500, margin: "32px 0 0" }}>
+                  Activity
+                </h3>
+                <ol
+                  style={{
+                    marginTop: 12,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 12,
+                    listStyle: "none",
+                    padding: 0,
+                  }}
+                >
+                  <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <span className="dot" style={{ background: "#8b8f97" }} />
+                    <span className="m" style={{ flex: 1 }}>
+                      <span style={{ color: "#eeeff1" }}>First seen</span>
+                    </span>
+                    <span className="s f num">{fmtTime(panelStory.first_seen_at)}</span>
+                  </li>
+                  {panelStory.source_count > 1 && (
+                    <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <span className="dot" style={{ background: "#6aa5ff" }} />
+                      <span className="m" style={{ flex: 1 }}>
+                        <span style={{ color: "#eeeff1" }}>{panelStory.source_count} sources</span>{" "}
+                        now carry this story
+                      </span>
+                      <span className="s f num">{fmtTime(panelStory.updated_at)}</span>
+                    </li>
+                  )}
+                  {panelStory.confidence !== "unconfirmed" && (
+                    <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <span className="dot" style={{ background: "#ff8a5c" }} />
+                      <span className="m" style={{ flex: 1 }}>
+                        <span style={{ color: "#eeeff1" }}>Confidence</span> changed to{" "}
+                        {panelStory.confidence.replace("_", " ")}
+                      </span>
+                      <span className="s f num">{fmtTime(panelStory.updated_at)}</span>
+                    </li>
+                  )}
+                </ol>
+              </div>
+            </>
+          )}
+        </article>
+
+        {/* Column 3: Properties */}
+        {panelStory && (
+          <aside
+            className="scroll"
+            style={{
+              width: 256,
+              flexShrink: 0,
+              padding: 16,
+              borderLeft: "1px solid #1c1d20",
+              display: "flex",
+              flexDirection: "column",
+              gap: 22,
+            }}
+          >
+            <dl style={{ margin: 0 }}>
+              <div className="pr">
+                <dt>Sources</dt>
+                <dd className="num">{panelStory.source_count}</dd>
+              </div>
+              <div className="pr">
+                <dt>First seen</dt>
+                <dd className="num">{fmtTime(panelStory.first_seen_at)}</dd>
+              </div>
+              <div className="pr">
+                <dt>Updated</dt>
+                <dd className="num">{fmtTime(panelStory.updated_at)}</dd>
+              </div>
+              {aiEnabled && panelStory.classifier_result?.intent && (
+                <div className="pr">
+                  <dt>Intent</dt>
+                  <dd>{panelStory.classifier_result.intent}</dd>
+                </div>
+              )}
+              {aiEnabled && panelStory.classifier_result?.credibility && (
+                <div className="pr">
+                  <dt>Credibility</dt>
+                  <dd>{panelStory.classifier_result.credibility}</dd>
+                </div>
+              )}
+            </dl>
+
+            {panelStory.entities.length > 0 && (
+              <div>
+                <h3 className="s f" style={{ fontWeight: 400, marginBottom: 8, margin: "0 0 8px" }}>
+                  Entities
+                </h3>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {panelStory.entities.map((e) => (
+                    <Link
+                      key={e.name}
+                      href={`/intel/entity/${encodeURIComponent(e.name)}`}
+                      className="t"
+                      style={{ display: "flex", alignItems: "center", gap: 4 }}
+                    >
+                      <span
+                        className="dot"
+                        style={{ width: 6, height: 6, background: "#6aa5ff" }}
+                      />
+                      {e.name}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <h3 className="s f" style={{ fontWeight: 400, marginBottom: 8, margin: "0 0 8px" }}>
+                Tags
+              </h3>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {(localTags[panelStory.id] ?? panelStory.tags).map((tag) => (
+                  <button
+                    key={tag}
+                    className="t"
+                    onClick={() => {
+                      const cur = localTags[panelStory.id] ?? panelStory.tags;
+                      setLocalTags((prev) => ({
+                        ...prev,
+                        [panelStory.id]: cur.filter((t) => t !== tag),
+                      }));
+                    }}
+                  >
+                    {tag} <span className="f">×</span>
+                  </button>
+                ))}
+              </div>
+              <input
+                className="in"
+                style={{ marginTop: 8, width: "100%" }}
+                placeholder="Add a tag, then Enter"
+                value={draftTag}
+                onChange={(e) => setDraftTag(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && draftTag.trim()) {
+                    const t = draftTag.trim().toLowerCase();
+                    const cur = localTags[panelStory.id] ?? panelStory.tags;
+                    if (!cur.includes(t))
+                      setLocalTags((prev) => ({
+                        ...prev,
+                        [panelStory.id]: [...cur, t],
+                      }));
+                    setDraftTag("");
+                  }
+                }}
+              />
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Phone panel overlay */}
       {phonePanelOpen && panelStory && (
         <div
           className="fixed inset-0 z-50 overflow-y-auto md:hidden"
           style={{ background: "var(--contour-bg)", padding: 16, paddingBottom: 100 }}
         >
-          <Panel
-            story={panelStory}
-            detail={selectedDetail}
-            loading={loadingDetail}
-            watchlistNames={watchlistNames}
-            onClose={() => setPhonePanelOpen(false)}
-          />
+          <button
+            onClick={() => setPhonePanelOpen(false)}
+            style={{
+              marginBottom: 12,
+              padding: "4px 12px",
+              border: "1px solid #1c1d20",
+              borderRadius: 20,
+              background: "transparent",
+              color: "#8b8f97",
+              fontSize: 13,
+            }}
+          >
+            ← Back
+          </button>
+          <h2
+            style={{
+              fontSize: 17,
+              fontWeight: 600,
+              lineHeight: "24px",
+              letterSpacing: "-.01em",
+            }}
+          >
+            {panelStory.headline}
+          </h2>
+          {loadingDetail && <p className="m s">Loading sources…</p>}
+          {sortedItems && (
+            <ul style={{ listStyle: "none", padding: 0, marginTop: 16 }}>
+              {sortedItems.map((item: ItemResponse) => (
+                <li
+                  key={item.id}
+                  style={{ padding: "9px 0", borderBottom: "1px solid #1c1d20", fontSize: 14 }}
+                >
+                  {item.source_name} · {fmtTime(item.published_at ?? item.seen_at)}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
-      {/* ── Export modal ──────────────────────────────────────── */}
+      {/* Export modal */}
       {showExportModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center"
@@ -1365,19 +1120,13 @@ export default function LiveFeedPage() {
               boxShadow: "0 4px 24px #00000080",
             }}
           >
-            <h2
-              style={{
-                margin: "0 0 16px",
-                fontSize: 15,
-                fontWeight: 600,
-                color: "var(--ink)",
-              }}
-            >
+            <h2 style={{ margin: "0 0 16px", fontSize: 15, fontWeight: 600 }}>
               Export stories to CSV
             </h2>
-
             <label style={{ display: "block", marginBottom: 10 }}>
-              <span style={{ display: "block", marginBottom: 4, fontSize: 12, color: "var(--ink-muted)" }}>
+              <span
+                style={{ display: "block", marginBottom: 4, fontSize: 12, color: "#8b8f97" }}
+              >
                 Watchlist topic
               </span>
               <select
@@ -1387,13 +1136,16 @@ export default function LiveFeedPage() {
               >
                 <option value="">All topics</option>
                 {watchlistEntries.map((e) => (
-                  <option key={e.id} value={String(e.id)}>{e.name}</option>
+                  <option key={e.id} value={String(e.id)}>
+                    {e.name}
+                  </option>
                 ))}
               </select>
             </label>
-
             <label style={{ display: "block", marginBottom: 10 }}>
-              <span style={{ display: "block", marginBottom: 4, fontSize: 12, color: "var(--ink-muted)" }}>
+              <span
+                style={{ display: "block", marginBottom: 4, fontSize: 12, color: "#8b8f97" }}
+              >
                 From date
               </span>
               <input
@@ -1403,9 +1155,10 @@ export default function LiveFeedPage() {
                 className="field"
               />
             </label>
-
             <label style={{ display: "block", marginBottom: 20 }}>
-              <span style={{ display: "block", marginBottom: 4, fontSize: 12, color: "var(--ink-muted)" }}>
+              <span
+                style={{ display: "block", marginBottom: 4, fontSize: 12, color: "#8b8f97" }}
+              >
                 To date
               </span>
               <input
@@ -1415,7 +1168,6 @@ export default function LiveFeedPage() {
                 className="field"
               />
             </label>
-
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button
                 onClick={() => setShowExportModal(false)}
@@ -1441,6 +1193,6 @@ export default function LiveFeedPage() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

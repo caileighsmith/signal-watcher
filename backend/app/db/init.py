@@ -4,7 +4,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 22
 
 _conn: sqlite3.Connection | None = None
 _vec_available: bool = False
@@ -182,6 +182,31 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         );
 
         CREATE INDEX IF NOT EXISTS idx_chat_messages_session_id ON chat_messages(session_id);
+
+        CREATE TABLE IF NOT EXISTS digests (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            generated_at TEXT    NOT NULL,
+            topics       TEXT    NOT NULL DEFAULT '[]'
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_digests_generated_at ON digests(generated_at);
+
+        CREATE TABLE IF NOT EXISTS sitreps (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            generated_at          TEXT    NOT NULL,
+            watchlist_id          INTEGER,
+            watchlist_name        TEXT    NOT NULL DEFAULT '',
+            days                  INTEGER NOT NULL DEFAULT 7,
+            situation             TEXT    NOT NULL DEFAULT '',
+            key_developments      TEXT    NOT NULL DEFAULT '[]',
+            key_entities          TEXT    NOT NULL DEFAULT '[]',
+            confidence_assessment TEXT    NOT NULL DEFAULT '',
+            gaps                  TEXT    NOT NULL DEFAULT '',
+            recommended_focus     TEXT    NOT NULL DEFAULT '',
+            story_count           INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_sitreps_generated_at ON sitreps(generated_at);
     """)
     # Seed version if table is empty
     cur = conn.execute("SELECT COUNT(*) FROM schema_version")
@@ -481,6 +506,41 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 20")
         conn.commit()
         version = 20
+
+    if version < 21:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS digests (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                generated_at TEXT    NOT NULL,
+                topics       TEXT    NOT NULL DEFAULT '[]'
+            );
+            CREATE INDEX IF NOT EXISTS idx_digests_generated_at ON digests(generated_at);
+        """)
+        conn.execute("UPDATE schema_version SET version = 21")
+        conn.commit()
+        version = 21
+
+    if version < 22:
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS sitreps (
+                id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+                generated_at          TEXT    NOT NULL,
+                watchlist_id          INTEGER,
+                watchlist_name        TEXT    NOT NULL DEFAULT '',
+                days                  INTEGER NOT NULL DEFAULT 7,
+                situation             TEXT    NOT NULL DEFAULT '',
+                key_developments      TEXT    NOT NULL DEFAULT '[]',
+                key_entities          TEXT    NOT NULL DEFAULT '[]',
+                confidence_assessment TEXT    NOT NULL DEFAULT '',
+                gaps                  TEXT    NOT NULL DEFAULT '',
+                recommended_focus     TEXT    NOT NULL DEFAULT '',
+                story_count           INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_sitreps_generated_at ON sitreps(generated_at);
+        """)
+        conn.execute("UPDATE schema_version SET version = 22")
+        conn.commit()
+        version = 22
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

@@ -115,18 +115,15 @@ export default function SourcesPage() {
   };
 
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto" }}>
-      <div style={{ marginBottom: 20 }}>
-        <h1 style={{ fontSize: 22, fontWeight: 600, margin: 0 }}>
-          {enabledCount} of {sources.length} sources are on
-        </h1>
+    <>
+      <div className="bar">
+        <h1 style={{ fontSize: 13, fontWeight: 500, margin: 0 }}>Sources</h1>
+        <span className="m s">{enabledCount} of {sources.length} active</span>
         {lastRefreshed && (
-          <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "4px 0 0" }}>
-            {lastRefreshed.toLocaleString()} · auto-updates every 30 s
-          </p>
+          <span className="m s" style={{ marginLeft: 4 }}>· {lastRefreshed.toLocaleTimeString()}</span>
         )}
       </div>
-
+      <div className="scroll" style={{ flex: 1, padding: "16px" }}>
       {sources.length === 0 && (
         <p style={{ color: "var(--ink-muted)" }}>No sources found. Is the backend running?</p>
       )}
@@ -208,6 +205,7 @@ export default function SourcesPage() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }

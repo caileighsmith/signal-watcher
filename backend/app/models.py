@@ -237,8 +237,15 @@ class DigestTopicResult(BaseModel):
 
 
 class DigestResponse(BaseModel):
+    id: int | None = None
     topics: list[DigestTopicResult]
     generated_at: str
+
+
+class DigestListItem(BaseModel):
+    id: int
+    generated_at: str
+    topic_count: int
 
 
 # ── Watchlist temperature ───────────────────────────────────────────────────────
@@ -287,6 +294,7 @@ class SitrepRequest(BaseModel):
 
 
 class SitrepResponse(BaseModel):
+    id: int | None = None
     situation: str
     key_developments: list[str] = []
     key_entities: list[str] = []
@@ -295,6 +303,16 @@ class SitrepResponse(BaseModel):
     recommended_focus: str = ""
     story_count: int = 0
     generated_at: str
+    watchlist_id: int | None = None
+    watchlist_name: str = ""
+
+
+class SitrepListItem(BaseModel):
+    id: int
+    generated_at: str
+    watchlist_id: int | None
+    watchlist_name: str
+    story_count: int
 
 
 # ── Admin ───────────────────────────────────────────────────────────────────────

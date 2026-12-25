@@ -192,9 +192,11 @@ export default function SettingsPage() {
   const grid2: React.CSSProperties = { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 };
 
   return (
-    <div style={{ maxWidth: 1280, margin: "0 auto" }}>
-      <h1 style={{ fontSize: 22, fontWeight: 600, margin: "0 0 20px" }}>Settings</h1>
-
+    <>
+      <div className="bar">
+        <h1 style={{ fontSize: 13, fontWeight: 500, margin: 0 }}>Settings</h1>
+      </div>
+      <div className="scroll" style={{ flex: 1, padding: "16px" }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
         {/* Left column */}
         <div style={{ flex: "1 1 520px", minWidth: 0 }}>
@@ -411,6 +413,7 @@ export default function SettingsPage() {
           </PlaneSection>
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }
