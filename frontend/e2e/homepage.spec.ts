@@ -32,16 +32,17 @@ test("homepage loads with key content and no JS errors", async ({ page }) => {
 
   const nav = page.locator("nav").first();
 
-  // Nav links present
-  for (const label of ["Live Feed", "Search", "Watchlist", "Chat", "Settings"]) {
+  // Primary nav links
+  for (const label of ["Feed", "Search", "Watchlist", "Digest"]) {
     await expect(nav.getByRole("link", { name: label })).toBeVisible();
   }
 
-  // AI toggle present
-  await expect(nav.getByRole("button", { name: "AI" })).toBeVisible();
+  // Intel is a section header; its sub-pages are the links
+  await expect(nav.getByText("Intel")).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Graph" })).toBeVisible();
 
-  // Intel link present
-  await expect(nav.getByRole("link", { name: "Intel ↗" })).toBeVisible();
+  // AI toggle is inside the sidebar nav
+  await expect(nav.getByRole("button", { name: /AI features/ })).toBeVisible();
 
   // Screenshot
   const screenshotPath = path.join(__dirname, "screenshots", "homepage.png");

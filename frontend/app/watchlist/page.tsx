@@ -1,156 +1,53 @@
 "use client";
 import { useEffect, useState } from "react";
-
 import type { WatchlistEntry, WatchlistStats } from "@/lib/types";
 import { api } from "@/lib/api";
+import { useAI } from "@/lib/ai-context";
 
 function parseKeywords(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
-function KeywordStats({
-  keywords,
-  stats,
-}: {
-  keywords: string[];
-  stats: WatchlistStats;
-}) {
+function Toggle({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
-    <div className="mt-3 border-t border-zinc-800 pt-3">
-      <div className="mb-1 text-xs text-zinc-500">
-        keyword hits (7d) · {stats.total_stories_7d} stories · {stats.total_items_7d} items
-      </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1">
-        {keywords.map((kw) => {
-          const count = stats.keyword_counts[kw] ?? 0;
-          return (
-            <span
-              key={kw}
-              className={`text-xs ${count === 0 ? "text-red-800" : "text-zinc-300"}`}
-            >
-              {kw}
-              <span className={`ml-1 font-mono ${count === 0 ? "text-red-700" : "text-zinc-500"}`}>
-                {count}
-              </span>
-            </span>
-          );
-        })}
-      </div>
-    </div>
+    <button
+      type="button"
+      onClick={() => onChange(!checked)}
+      disabled={disabled}
+      aria-pressed={checked}
+      style={{
+        position: "relative", width: 44, height: 24,
+        border: "1px solid var(--border)", borderRadius: "var(--r-pill)",
+        background: checked ? "var(--accent)" : "var(--plane-sunk)",
+        cursor: disabled ? "not-allowed" : "pointer",
+        transition: "background 0.15s", flexShrink: 0,
+        opacity: disabled ? 0.4 : 1, padding: 0,
+      }}
+    >
+      <span style={{
+        position: "absolute", top: 2,
+        left: checked ? 22 : 2, width: 18, height: 18,
+        borderRadius: "50%", background: "var(--ink)",
+        transition: "left 0.15s",
+      }} />
+    </button>
   );
 }
 
-function EntryRow({
-  entry,
-  onDelete,
-  onToggle,
-}: {
-  entry: WatchlistEntry;
-  onDelete: (id: number) => void;
-  onToggle: (id: number, enabled: boolean) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [stats, setStats] = useState<WatchlistStats | null>(null);
-  const [loadingStats, setLoadingStats] = useState(false);
-
-  async function handleExpand() {
-    if (!expanded && stats === null) {
-      setLoadingStats(true);
-      try {
-        const data = await api.watchlist.stats(entry.id);
-        setStats(data);
-      } catch {
-        // ignore — stats panel stays hidden
-      } finally {
-        setLoadingStats(false);
-      }
-    }
-    setExpanded((v) => !v);
-  }
-
-  return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleExpand}
-            className="text-zinc-500 hover:text-zinc-300 text-xs leading-none"
-            aria-label={expanded ? "Collapse" : "Expand"}
-          >
-            {expanded ? "▾" : "▸"}
-          </button>
-          <span className="font-medium text-zinc-100">{entry.name}</span>
-          {!entry.enabled && (
-            <span className="rounded bg-zinc-700 px-1.5 py-0.5 text-xs text-zinc-400">
-              disabled
-            </span>
-          )}
-        </div>
-        <div className="flex gap-2">
-          <button
-            onClick={() => onToggle(entry.id, !entry.enabled)}
-            className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-400 hover:text-zinc-200"
-          >
-            {entry.enabled ? "Disable" : "Enable"}
-          </button>
-          <button
-            onClick={() => onDelete(entry.id)}
-            className="rounded bg-zinc-800 px-2 py-1 text-xs text-red-400 hover:text-red-300"
-          >
-            Delete
-          </button>
-        </div>
-      </div>
-      <div className="mt-2 space-y-1 text-xs text-zinc-400">
-        <div>
-          <span className="text-zinc-500">keywords: </span>
-          {entry.keywords.join(", ")}
-        </div>
-        {/* Reddit subreddits — hidden until OAuth credentials are configured */}
-        {entry.must_include.length > 0 && (
-          <div>
-            <span className="text-zinc-500">must include: </span>
-            {entry.must_include.join(", ")}
-          </div>
-        )}
-        {entry.exclude.length > 0 && (
-          <div>
-            <span className="text-zinc-500">exclude: </span>
-            {entry.exclude.join(", ")}
-          </div>
-        )}
-        {entry.custom_feeds.length > 0 && (
-          <div>
-            <span className="text-zinc-500">custom feeds: </span>
-            {entry.custom_feeds.join(", ")}
-          </div>
-        )}
-        {entry.slack_channel && (
-          <div>
-            <span className="text-zinc-500">slack channel: </span>
-            {entry.slack_channel}
-          </div>
-        )}
-      </div>
-      {expanded && (
-        <div>
-          {loadingStats && (
-            <p className="mt-3 text-xs text-zinc-500">Loading stats…</p>
-          )}
-          {!loadingStats && stats && (
-            <KeywordStats keywords={entry.keywords} stats={stats} />
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
+const plane: React.CSSProperties = {
+  background: "var(--plane)",
+  borderRadius: "var(--r-plane)",
+  boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
+};
 
 export default function WatchlistPage() {
   const [entries, setEntries] = useState<WatchlistEntry[]>([]);
+  const [statsMap, setStatsMap] = useState<Record<number, WatchlistStats>>({});
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<WatchlistEntry | null>(null);
+
+  // Form state
   const [name, setName] = useState("");
   const [keywords, setKeywords] = useState("");
   const [mustInclude, setMustInclude] = useState("");
@@ -159,14 +56,47 @@ export default function WatchlistPage() {
   const [slackChannel, setSlackChannel] = useState("");
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [showGenerate, setShowGenerate] = useState(false);
+
+  // AI generate
   const [generateDescription, setGenerateDescription] = useState("");
   const [generating, setGenerating] = useState(false);
   const [generateError, setGenerateError] = useState<string | null>(null);
+  const { aiEnabled } = useAI();
 
   useEffect(() => {
     api.watchlist.list().then(setEntries).catch(console.error);
   }, []);
+
+  useEffect(() => {
+    if (entries.length === 0) return;
+    for (const entry of entries) {
+      api.watchlist.stats(entry.id)
+        .then((stats) => setStatsMap((prev) => ({ ...prev, [entry.id]: stats })))
+        .catch(() => {});
+    }
+  }, [entries]);
+
+  const selectedEntry = entries.find((e) => e.id === selectedId) ?? null;
+  const selectedStats = selectedId ? statsMap[selectedId] ?? null : null;
+
+  function openAdd() {
+    setEditingEntry(null);
+    setName(""); setKeywords(""); setMustInclude(""); setExclude("");
+    setCustomFeeds(""); setSlackChannel(""); setFormError(null);
+    setShowForm(true);
+  }
+
+  function openEdit(entry: WatchlistEntry) {
+    setEditingEntry(entry);
+    setName(entry.name);
+    setKeywords(entry.keywords.join(", "));
+    setMustInclude(entry.must_include.join(", "));
+    setExclude(entry.exclude.join(", "));
+    setCustomFeeds(entry.custom_feeds.join("\n"));
+    setSlackChannel(entry.slack_channel ?? "");
+    setFormError(null);
+    setShowForm(true);
+  }
 
   async function handleGenerate() {
     setGenerateError(null);
@@ -177,16 +107,12 @@ export default function WatchlistPage() {
       setKeywords(result.keywords.join(", "));
       setMustInclude(result.must_include.join(", "));
       setExclude(result.exclude.join(", "));
-      setShowGenerate(false);
       setGenerateDescription("");
-    } catch (err) {
-      setGenerateError(String(err));
-    } finally {
-      setGenerating(false);
-    }
+    } catch (err) { setGenerateError(String(err)); }
+    finally { setGenerating(false); }
   }
 
-  async function handleCreate(e: React.FormEvent) {
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
     const kws = parseKeywords(keywords);
@@ -196,31 +122,30 @@ export default function WatchlistPage() {
     }
     setSaving(true);
     try {
-      const created = await api.watchlist.create({
-        name: name.trim(),
-        keywords: kws,
+      const payload = {
+        name: name.trim(), keywords: kws,
         must_include: parseKeywords(mustInclude),
         exclude: parseKeywords(exclude),
         custom_feeds: customFeeds.split("\n").map((s) => s.trim()).filter(Boolean),
         slack_channel: slackChannel.trim(),
-      });
-      setEntries((prev) => [...prev, created]);
-      setName("");
-      setKeywords("");
-      setMustInclude("");
-      setExclude("");
-      setCustomFeeds("");
-      setSlackChannel("");
-    } catch (err) {
-      setFormError(String(err));
-    } finally {
-      setSaving(false);
-    }
+      };
+      if (editingEntry) {
+        const updated = await api.watchlist.update(editingEntry.id, payload);
+        setEntries((prev) => prev.map((e) => e.id === editingEntry.id ? updated : e));
+      } else {
+        const created = await api.watchlist.create(payload);
+        setEntries((prev) => [...prev, created]);
+      }
+      setShowForm(false);
+      setEditingEntry(null);
+    } catch (err) { setFormError(String(err)); }
+    finally { setSaving(false); }
   }
 
   async function handleDelete(id: number) {
     await api.watchlist.delete(id);
     setEntries((prev) => prev.filter((e) => e.id !== id));
+    if (selectedId === id) setSelectedId(null);
   }
 
   async function handleToggle(id: number, enabled: boolean) {
@@ -228,142 +153,287 @@ export default function WatchlistPage() {
     setEntries((prev) => prev.map((e) => (e.id === id ? updated : e)));
   }
 
-  return (
-    <div>
-      <h1 className="mb-4 text-lg font-semibold">Watchlist</h1>
+  const thBase: React.CSSProperties = {
+    padding: "10px 16px", fontSize: 12, fontWeight: 500, color: "var(--ink-muted)",
+    borderBottom: "1px solid var(--line)", textAlign: "left" as const,
+    background: "var(--plane-raised)", whiteSpace: "nowrap" as const,
+  };
+  const tdBase: React.CSSProperties = {
+    padding: "10px 16px", borderBottom: "1px solid var(--line)", verticalAlign: "middle" as const,
+  };
 
-      {!showGenerate ? (
-        <button
-          type="button"
-          onClick={() => setShowGenerate(true)}
-          className="mb-4 text-xs text-zinc-400 hover:text-zinc-200 underline"
-        >
-          Generate with AI
-        </button>
-      ) : (
-        <div className="mb-4 rounded-lg border border-zinc-700 bg-zinc-900 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-zinc-300">Generate with AI</span>
+  return (
+    <>
+      <div className="bar">
+        <h1 style={{ fontSize: 13, fontWeight: 500, margin: 0 }}>Watchlist</h1>
+        <span className="m s">{entries.length} topic{entries.length !== 1 ? "s" : ""}</span>
+        <div className="sp" />
+        <button className="b p" onClick={openAdd}>Add topic</button>
+      </div>
+      <div className="cols" style={{ flex: 1 }}>
+        {/* Table */}
+        <section style={{ flex: 1, minWidth: 0, overflow: "auto", padding: "16px" }}>
+          {entries.length === 0 ? (
+            <div style={{ ...plane, padding: "40px 24px", textAlign: "center", color: "var(--ink-muted)" }}>
+              No topics yet. Add one to start watching.
+            </div>
+          ) : (
+            <div style={{ ...plane, overflow: "hidden" }}>
+              <div style={{ overflowX: "auto" }}>
+                <table className="feed-table">
+                  <thead>
+                    <tr>
+                      <th style={thBase}>Topic</th>
+                      <th style={{ ...thBase, width: 90, textAlign: "right" }}>Stories</th>
+                      <th style={{ ...thBase, width: 90, textAlign: "right" }}>Dead kws</th>
+                      <th style={{ ...thBase, width: 80, textAlign: "center" }}>Watching</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {entries.map((entry) => {
+                      const stats = statsMap[entry.id];
+                      const deadCount = stats
+                        ? entry.keywords.filter((kw) => (stats.keyword_counts[kw] ?? 0) === 0).length
+                        : null;
+                      const isSelected = selectedId === entry.id;
+                      return (
+                        <tr
+                          key={entry.id}
+                          onClick={() => setSelectedId(isSelected ? null : entry.id)}
+                          style={{
+                            cursor: "pointer",
+                            background: isSelected ? "var(--plane-raised)" : undefined,
+                          }}
+                        >
+                          <td style={tdBase}>
+                            <span style={{ fontSize: 14, fontWeight: isSelected ? 500 : 400 }}>
+                              {entry.name}
+                            </span>
+                            {!entry.enabled && (
+                              <span style={{
+                                marginLeft: 8, fontSize: 11, color: "var(--ink-muted)",
+                                background: "var(--plane-sunk)", padding: "1px 6px",
+                                borderRadius: "var(--r-field)",
+                              }}>
+                                paused
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ ...tdBase, textAlign: "right" }}>
+                            {stats ? (
+                              <span style={{ fontSize: 17, fontWeight: 600 }}>{stats.total_stories_7d}</span>
+                            ) : (
+                              <span style={{ color: "var(--ink-muted)" }}>—</span>
+                            )}
+                          </td>
+                          <td style={{ ...tdBase, textAlign: "right", color: deadCount ? "var(--danger-text)" : "var(--ink-muted)" }}>
+                            {deadCount !== null ? deadCount : "—"}
+                          </td>
+                          <td style={{ ...tdBase, textAlign: "center" }} onClick={(e) => e.stopPropagation()}>
+                            <Toggle checked={entry.enabled} onChange={(v) => void handleToggle(entry.id, v)} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Aside */}
+        {selectedEntry && (
+          <aside style={{ width: 380, flexShrink: 0, borderLeft: "1px solid var(--line)", overflow: "auto", padding: "16px" }}>
+            <div style={{ ...plane, padding: 20 }}>
+              <h2 style={{ fontSize: 16, fontWeight: 600, margin: "0 0 16px" }}>
+                {selectedEntry.name}
+              </h2>
+
+              {/* Keyword bars */}
+              {selectedStats && selectedEntry.keywords.length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  {(() => {
+                    const max = Math.max(...selectedEntry.keywords.map((kw) => selectedStats.keyword_counts[kw] ?? 0), 1);
+                    return selectedEntry.keywords.map((kw) => {
+                      const count = selectedStats.keyword_counts[kw] ?? 0;
+                      const pct = (count / max) * 100;
+                      const isDead = count === 0;
+                      return (
+                        <div key={kw} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                          <span style={{
+                            fontSize: 13, color: isDead ? "var(--ink-muted)" : "var(--ink)",
+                            width: 100, flexShrink: 0, overflow: "hidden",
+                            textOverflow: "ellipsis", whiteSpace: "nowrap",
+                          }} title={kw}>{kw}</span>
+                          <div style={{ flex: 1, height: 8, background: "var(--plane-sunk)", borderRadius: 4, overflow: "hidden" }}>
+                            <div style={{ width: `${pct}%`, height: "100%", background: "#a5c5c9", borderRadius: 4 }} />
+                          </div>
+                          <span style={{ fontSize: 12, color: "var(--ink-muted)", width: 28, textAlign: "right", flexShrink: 0 }}>
+                            {count}
+                          </span>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              )}
+
+              {/* Meta */}
+              <dl style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "8px 12px", fontSize: 13, margin: "0 0 16px" }}>
+                {selectedEntry.must_include.length > 0 && (
+                  <>
+                    <dt style={{ color: "var(--ink-muted)" }}>Must include</dt>
+                    <dd style={{ margin: 0 }}>{selectedEntry.must_include.join(", ")}</dd>
+                  </>
+                )}
+                {selectedEntry.exclude.length > 0 && (
+                  <>
+                    <dt style={{ color: "var(--ink-muted)" }}>Exclude</dt>
+                    <dd style={{ margin: 0 }}>{selectedEntry.exclude.join(", ")}</dd>
+                  </>
+                )}
+                {selectedEntry.slack_channel && (
+                  <>
+                    <dt style={{ color: "var(--ink-muted)" }}>Slack</dt>
+                    <dd style={{ margin: 0 }}>{selectedEntry.slack_channel}</dd>
+                  </>
+                )}
+                {selectedEntry.custom_feeds.length > 0 && (
+                  <>
+                    <dt style={{ color: "var(--ink-muted)" }}>Custom feeds</dt>
+                    <dd style={{ margin: 0 }}>{selectedEntry.custom_feeds.length} URL{selectedEntry.custom_feeds.length !== 1 ? "s" : ""}</dd>
+                  </>
+                )}
+              </dl>
+
+              {/* Actions */}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button className="btn-ghost" style={{ height: 32, padding: "0 14px", fontSize: 13 }}
+                  onClick={() => openEdit(selectedEntry)}>
+                  Edit
+                </button>
+                <button
+                  onClick={() => void handleDelete(selectedEntry.id)}
+                  style={{
+                    height: 32, padding: "0 14px", fontSize: 13, fontWeight: 500,
+                    border: "1px solid var(--danger-fill)", borderRadius: "var(--r-pill)",
+                    background: "transparent", color: "var(--danger-text)", cursor: "pointer",
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Add / Edit form panel */}
+      {showForm && (
+        <div style={{ ...plane, marginTop: 20, padding: 24 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
+            <h2 style={{ fontSize: 15, fontWeight: 600, margin: 0 }}>
+              {editingEntry ? `Edit "${editingEntry.name}"` : "New topic"}
+            </h2>
             <button
-              type="button"
-              onClick={() => { setShowGenerate(false); setGenerateError(null); }}
-              className="text-xs text-zinc-500 hover:text-zinc-300"
+              onClick={() => setShowForm(false)}
+              style={{ marginLeft: "auto", fontSize: 13, color: "var(--ink-muted)", background: "none", border: "none", cursor: "pointer" }}
             >
-              close
+              Cancel
             </button>
           </div>
-          {generateError && <p className="text-xs text-red-400">{generateError}</p>}
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1">Describe what you want to track</label>
-            <input
-              value={generateDescription}
-              onChange={(e) => setGenerateDescription(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && generateDescription.trim()) handleGenerate(); }}
-              placeholder="e.g. Federal Reserve interest rate decisions and their market impact"
-              className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-            />
-          </div>
-          <button
-            type="button"
-            disabled={generating || !generateDescription.trim()}
-            onClick={handleGenerate}
-            className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-          >
-            {generating ? "Generating…" : "Generate"}
-          </button>
+
+          {/* AI generate */}
+          {aiEnabled && (
+            <div style={{
+              background: "var(--plane-raised)", borderRadius: "var(--r-plane)",
+              padding: 16, marginBottom: 16,
+            }}>
+              <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "0 0 10px" }}>
+                Describe it and let AI fill this in
+              </p>
+              {generateError && <p style={{ color: "var(--danger-text)", fontSize: 13, marginBottom: 8 }}>{generateError}</p>}
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  value={generateDescription}
+                  onChange={(e) => setGenerateDescription(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && generateDescription.trim()) void handleGenerate(); }}
+                  placeholder="e.g. Federal Reserve interest rate decisions"
+                  className="field"
+                  style={{ flex: 1 }}
+                />
+                <button
+                  type="button"
+                  disabled={generating || !generateDescription.trim()}
+                  onClick={() => void handleGenerate()}
+                  className="btn-accent"
+                  style={{ height: 40 }}
+                >
+                  {generating ? "Generating…" : "Generate"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {formError && <p style={{ color: "var(--danger-text)", fontSize: 13, marginBottom: 12 }}>{formError}</p>}
+
+          <form onSubmit={(e) => void handleSave(e)} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <div>
+              <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>Name</label>
+              <input value={name} onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Fed Rate Decision" className="field" />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>
+                Keywords <span style={{ color: "var(--ink-muted)" }}>(comma-separated)</span>
+              </label>
+              <input value={keywords} onChange={(e) => setKeywords(e.target.value)}
+                placeholder="federal reserve, FOMC, rate hike" className="field" />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>Must include</label>
+              <input value={mustInclude} onChange={(e) => setMustInclude(e.target.value)}
+                placeholder="" className="field" />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>Exclude</label>
+              <input value={exclude} onChange={(e) => setExclude(e.target.value)}
+                placeholder="" className="field" />
+            </div>
+            <div style={{ gridColumn: "1 / -1" }}>
+              <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>
+                Custom RSS feeds <span style={{ color: "var(--ink-muted)" }}>(one URL per line)</span>
+              </label>
+              <textarea
+                value={customFeeds}
+                onChange={(e) => setCustomFeeds(e.target.value)}
+                placeholder="https://example.com/feed.xml"
+                rows={3}
+                style={{
+                  width: "100%", boxSizing: "border-box", padding: "8px 12px",
+                  border: "1px solid var(--border)", borderRadius: "var(--r-field)",
+                  background: "var(--plane-sunk)", color: "var(--ink)", fontSize: 14,
+                  resize: "vertical",
+                }}
+              />
+            </div>
+            <div>
+              <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>Slack channel</label>
+              <input value={slackChannel} onChange={(e) => setSlackChannel(e.target.value)}
+                placeholder="#signal-topic" className="field" />
+            </div>
+            <div style={{ gridColumn: "1 / -1", display: "flex", gap: 8, marginTop: 4 }}>
+              <button type="submit" disabled={saving} className="btn-accent">
+                {saving ? "Saving…" : "Save"}
+              </button>
+              <button type="button" className="btn-ghost" onClick={() => setShowForm(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
         </div>
       )}
-
-      <form onSubmit={handleCreate} className="mb-6 rounded-lg border border-zinc-800 bg-zinc-900 p-4 space-y-3">
-        <h2 className="text-sm font-medium text-zinc-300">Add entry</h2>
-        {formError && (
-          <p className="text-xs text-red-400">{formError}</p>
-        )}
-        <div>
-          <label className="block text-xs text-zinc-400 mb-1">Name</label>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Fed Rate Decision"
-            className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-zinc-400 mb-1">
-            Keywords <span className="text-zinc-600">(comma-separated, at least one required)</span>
-          </label>
-          <input
-            value={keywords}
-            onChange={(e) => setKeywords(e.target.value)}
-            placeholder="federal reserve, FOMC, rate hike"
-            className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-zinc-400 mb-1">
-            Custom RSS feeds <span className="text-zinc-600">(optional, one URL per line)</span>
-          </label>
-          <textarea
-            value={customFeeds}
-            onChange={(e) => setCustomFeeds(e.target.value)}
-            placeholder="https://example.com/feed.xml"
-            rows={3}
-            className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600 resize-y"
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-zinc-400 mb-1">
-            Slack channel <span className="text-zinc-600">(optional)</span>
-          </label>
-          <input
-            value={slackChannel}
-            onChange={(e) => setSlackChannel(e.target.value)}
-            placeholder="#signal-topic"
-            className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-          />
-        </div>
-        {/* Reddit subreddits field — hidden until OAuth credentials are configured */}
-        <div>
-          <label className="block text-xs text-zinc-400 mb-1">
-            Must also contain <span className="text-zinc-600">(optional, comma-separated)</span>
-          </label>
-          <input
-            value={mustInclude}
-            onChange={(e) => setMustInclude(e.target.value)}
-            placeholder=""
-            className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-          />
-        </div>
-        <div>
-          <label className="block text-xs text-zinc-400 mb-1">
-            Exclude <span className="text-zinc-600">(optional, comma-separated)</span>
-          </label>
-          <input
-            value={exclude}
-            onChange={(e) => setExclude(e.target.value)}
-            placeholder=""
-            className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={saving}
-          className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-        >
-          {saving ? "Saving…" : "Add"}
-        </button>
-      </form>
-
-      <div className="space-y-3">
-        {entries.map((entry) => (
-          <EntryRow
-            key={entry.id}
-            entry={entry}
-            onDelete={handleDelete}
-            onToggle={handleToggle}
-          />
-        ))}
-      </div>
-    </div>
+    </>
   );
 }

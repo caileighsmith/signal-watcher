@@ -1,9 +1,16 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 
-import type { StoryResponse, WatchlistEntry, WatchlistTemperature } from "@/lib/types";
+import type {
+  ItemResponse,
+  StoryResponse,
+  StoryWithItems,
+  WatchlistEntry,
+  WatchlistTemperature,
+} from "@/lib/types";
 import { api } from "@/lib/api";
-import { StoryCard } from "@/components/StoryCard";
+import { useAI } from "@/lib/ai-context";
 import {
   type NotifyLevel,
   browserPermission,
@@ -15,94 +22,45 @@ import {
 } from "@/lib/notifications";
 
 const PAGE_SIZE = 50;
+const TOPIC_COLORS = ["#6aa5ff", "#f0b34a", "#4cc3d0", "#ec7fb0", "#4fbf8b", "#b79bff"];
+const CONF_NAMES: Record<string, string> = {
+  widely_reported: "Widely reported",
+  multiple: "Multiple sources",
+  unconfirmed: "Unconfirmed",
+};
 
-function SocialCard({ story }: { story: StoryResponse }) {
-  const [expanded, setExpanded] = useState(false);
-  const [items, setItems] = useState<import("@/lib/types").ItemResponse[] | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  async function toggle() {
-    if (!expanded && !items) {
-      setLoading(true);
-      try {
-        const d = await api.stories.get(story.id);
-        setItems(d.items);
-      } finally {
-        setLoading(false);
-      }
-    }
-    setExpanded((v) => !v);
-  }
-
-  const ago = (() => {
-    const diff = Date.now() - new Date(story.updated_at).getTime();
-    const m = Math.floor(diff / 60_000);
-    if (m < 1) return "just now";
-    if (m < 60) return `${m}m ago`;
-    const h = Math.floor(m / 60);
-    if (h < 24) return `${h}h ago`;
-    return `${Math.floor(h / 24)}d ago`;
-  })();
-
-  return (
-    <div className="rounded-lg border border-zinc-800/60 bg-zinc-900/60">
-      <button
-        onClick={toggle}
-        className="flex w-full items-start gap-3 px-3 py-2.5 text-left"
-      >
-        <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-sky-500/15 text-xs font-semibold text-sky-400">
-          {story.source_count}
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm text-zinc-200">{story.headline}</p>
-          <p className="mt-0.5 text-xs text-zinc-500">
-            {story.source_count} post{story.source_count !== 1 ? "s" : ""} · no news corroboration · {ago}
-          </p>
-        </div>
-        <span className="mt-0.5 shrink-0 text-xs text-zinc-600">{expanded ? "▲" : "▼"}</span>
-      </button>
-
-      {expanded && (
-        <div className="border-t border-zinc-800 px-3 pb-3 pt-2 space-y-2">
-          {loading && <p className="text-xs text-zinc-500">Loading…</p>}
-          {items && items.map((item) => (
-            <div key={item.id} className="text-xs">
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-medium text-zinc-300 hover:text-white leading-snug"
-              >
-                {item.title}
-              </a>
-              <div className="mt-0.5 flex flex-wrap gap-2 text-zinc-500">
-                <span>{item.source_name}</span>
-                {item.author && <span>@{item.author}</span>}
-                {item.published_at && (
-                  <span>{(() => {
-                    const diff = Date.now() - new Date(item.published_at).getTime();
-                    const m = Math.floor(diff / 60_000);
-                    if (m < 1) return "just now";
-                    if (m < 60) return `${m}m ago`;
-                    const h = Math.floor(m / 60);
-                    return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
-                  })()}</span>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+function fmtTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-const CONFIDENCE_OPTIONS = [
-  { value: "", label: "All confidence" },
-  { value: "unconfirmed", label: "Unconfirmed" },
-  { value: "multiple", label: "Multiple sources" },
-  { value: "widely_reported", label: "Widely reported" },
-];
+function fmtAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const m = Math.floor(diff / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+function ConfBars({ conf }: { conf: string }) {
+  const cls =
+    conf === "widely_reported" ? "bars b3" : conf === "multiple" ? "bars b2" : "bars b1";
+  return (
+    <svg
+      className={cls}
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+      style={{ marginTop: 3, flexShrink: 0 }}
+    >
+      <rect x="1" y="8" width="3" height="5" rx="1" />
+      <rect x="5.5" y="5" width="3" height="8" rx="1" />
+      <rect x="10" y="1" width="3" height="12" rx="1" />
+    </svg>
+  );
+}
 
 export default function LiveFeedPage() {
   interface SilenceBanner {
@@ -111,7 +69,6 @@ export default function LiveFeedPage() {
     watchlist_name: string;
     avg_daily: number;
   }
-
   interface TrendBanner {
     id: string;
     entity_name: string;
@@ -120,6 +77,9 @@ export default function LiveFeedPage() {
     story_ids: number[];
   }
 
+  const { aiEnabled } = useAI();
+
+  // Core data
   const [stories, setStories] = useState<StoryResponse[]>([]);
   const [watchlistEntries, setWatchlistEntries] = useState<WatchlistEntry[]>([]);
   const [watchlistNames, setWatchlistNames] = useState<Record<number, string>>({});
@@ -130,14 +90,14 @@ export default function LiveFeedPage() {
   const [silenceAlerts, setSilenceAlerts] = useState<SilenceBanner[]>([]);
   const [trendAlerts, setTrendAlerts] = useState<TrendBanner[]>([]);
   const [temperatureMap, setTemperatureMap] = useState<Record<number, WatchlistTemperature>>({});
-  const [showExportModal, setShowExportModal] = useState(false);
-  const [exportWatchlistId, setExportWatchlistId] = useState("");
-  const [exportFromDate, setExportFromDate] = useState("");
-  const [exportToDate, setExportToDate] = useState("");
 
-  const [filterConfidence, setFilterConfidence] = useState(() =>
-    typeof window !== "undefined" ? (localStorage.getItem("sw_filter_confidence") ?? "") : ""
-  );
+  // Selection + side panel
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<StoryWithItems | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [phonePanelOpen, setPhonePanelOpen] = useState(false);
+
+  // Filters
   const [filterWatchlistId, setFilterWatchlistId] = useState(() =>
     typeof window !== "undefined" ? (localStorage.getItem("sw_filter_watchlist") ?? "") : ""
   );
@@ -146,6 +106,18 @@ export default function LiveFeedPage() {
       ? ((localStorage.getItem("sw_feed_mode") ?? "news") as "news" | "social")
       : "news"
   );
+
+  // New design state
+  const [filterConf, setFilterConf] = useState(0); // 0=all, 1=unconf, 2=multi, 3=widely
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [localTags, setLocalTags] = useState<Record<number, string[]>>({});
+  const [draftTag, setDraftTag] = useState("");
+
+  // Export modal
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportWatchlistId, setExportWatchlistId] = useState("");
+  const [exportFromDate, setExportFromDate] = useState("");
+  const [exportToDate, setExportToDate] = useState("");
 
   // Notifications
   const [notifyLevel, setNotifyLevelState] = useState<NotifyLevel>("off");
@@ -156,13 +128,45 @@ export default function LiveFeedPage() {
   const notifiedRef = useRef<Set<number>>(new Set());
   const initialLoadedRef = useRef(false);
   const watchlistNamesRef = useRef<Record<number, string>>({});
-
   const cursorRef = useRef<string | null>(null);
   const filterRef = useRef({ confidence: "", watchlistId: "" });
   const feedModeRef = useRef<"news" | "social">(feedMode);
 
-  // Seed notification state from localStorage / browser on mount.
-  // Auto-request if the user hasn't made a decision yet (permission === "default").
+  // ── Computed display list ────────────────────────────────────────
+  const displayedStories = stories
+    .filter((s) => {
+      if (filterConf === 1 && s.confidence !== "unconfirmed") return false;
+      if (filterConf === 2 && s.confidence !== "multiple") return false;
+      if (filterConf === 3 && s.confidence !== "widely_reported") return false;
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        b.source_count - a.source_count ||
+        new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+    );
+
+  const selectedStory =
+    displayedStories.find((s) => s.id === selectedId) ?? displayedStories[0] ?? null;
+
+  const panelStory = selectedStory;
+
+  // ── Fetch detail when selection changes ──────────────────────────
+  useEffect(() => {
+    if (!selectedStory) return;
+    if (selectedDetail?.id === selectedStory.id) return;
+    setLoadingDetail(true);
+    setSelectedDetail(null);
+    api.stories
+      .get(selectedStory.id)
+      .then((d) => {
+        setSelectedDetail(d);
+        setLoadingDetail(false);
+      })
+      .catch(() => setLoadingDetail(false));
+  }, [selectedStory?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Notifications bootstrap ──────────────────────────────────────
   useEffect(() => {
     const perm = browserPermission();
     setNotifyPermission(perm);
@@ -184,18 +188,22 @@ export default function LiveFeedPage() {
     saveLevel(level);
     setNotifyLevelState(level);
     notifyLevelRef.current = level;
+    setNotifyOpen(false);
   }
 
-  // Keep feedModeRef in sync so the SSE handler sees the latest value
-  useEffect(() => { feedModeRef.current = feedMode; }, [feedMode]);
+  useEffect(() => {
+    feedModeRef.current = feedMode;
+  }, [feedMode]);
 
-  // Reload stories when filters change
+  // ── Load stories ─────────────────────────────────────────────────
   useEffect(() => {
     let cancelled = false;
-    filterRef.current = { confidence: filterConfidence, watchlistId: filterWatchlistId };
+    filterRef.current = { confidence: "", watchlistId: filterWatchlistId };
 
-    const params: Record<string, string> = { limit: String(PAGE_SIZE), story_type: feedMode };
-    if (filterConfidence) params.confidence = filterConfidence;
+    const params: Record<string, string> = {
+      limit: String(PAGE_SIZE),
+      story_type: feedMode,
+    };
     if (filterWatchlistId) params.watchlist_id = filterWatchlistId;
 
     setError(null);
@@ -208,7 +216,6 @@ export default function LiveFeedPage() {
         setHasMore(fetched.length === PAGE_SIZE);
         cursorRef.current =
           fetched.length > 0 ? fetched[fetched.length - 1].updated_at : null;
-        setError(null);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
@@ -218,8 +225,9 @@ export default function LiveFeedPage() {
     return () => {
       cancelled = true;
     };
-  }, [filterConfidence, filterWatchlistId, feedMode]);
+  }, [filterWatchlistId, feedMode]);
 
+  // ── Watchlist + temperature ──────────────────────────────────────
   async function fetchTemperature() {
     try {
       const temps = await api.watchlist.temperature();
@@ -227,47 +235,44 @@ export default function LiveFeedPage() {
       for (const t of temps) map[t.watchlist_id] = t;
       setTemperatureMap(map);
     } catch {
-      // non-critical — ignore errors
+      /* non-critical */
     }
   }
 
-  // Load watchlist entries for the filter chips
   useEffect(() => {
     api.watchlist.list().then((entries) => {
       setWatchlistEntries(entries as WatchlistEntry[]);
-      const names = Object.fromEntries((entries as WatchlistEntry[]).map((e) => [e.id, e.name]));
+      const names = Object.fromEntries(
+        (entries as WatchlistEntry[]).map((e) => [e.id, e.name])
+      );
       setWatchlistNames(names);
       watchlistNamesRef.current = names;
     });
     void fetchTemperature();
   }, []);
 
-  // SSE stream — lives for the full page lifetime
+  // ── SSE ──────────────────────────────────────────────────────────
   useEffect(() => {
     const es = new EventSource(api.streamUrl());
-
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
 
     const handleStory = (story: StoryResponse) => {
-      // Notification — fire once per story when it's widely_reported + breaking.
-      // initialLoadedRef prevents spamming on page load.
       if (
         initialLoadedRef.current &&
         !notifiedRef.current.has(story.id) &&
         meetsThreshold(story.confidence, notifyLevelRef.current)
       ) {
-        const topicName =
+        const name =
           story.matched_watchlist_ids.length > 0
             ? (watchlistNamesRef.current[story.matched_watchlist_ids[0]] ?? "Signal Watcher")
             : "Signal Watcher";
-        sendNotification(topicName, story.headline);
+        sendNotification(name, story.headline);
         notifiedRef.current.add(story.id);
       }
 
-      const { confidence, watchlistId } = filterRef.current;
+      const { watchlistId } = filterRef.current;
       if (story.story_type !== feedModeRef.current) return;
-      if (confidence && story.confidence !== confidence) return;
       if (watchlistId && !story.matched_watchlist_ids.includes(Number(watchlistId))) return;
 
       setStories((prev) =>
@@ -275,6 +280,7 @@ export default function LiveFeedPage() {
           ? prev.map((s) => (s.id === story.id ? story : s))
           : [story, ...prev]
       );
+      setSelectedDetail((prev) => (prev?.id === story.id ? null : prev));
     };
 
     es.addEventListener("story_created", (e: MessageEvent) => {
@@ -297,7 +303,6 @@ export default function LiveFeedPage() {
         setSilenceAlerts((prev) => prev.filter((a) => a.id !== alertId));
       }, 30_000);
     });
-
     es.addEventListener("trend_alert", (e: MessageEvent) => {
       const data = JSON.parse(e.data as string) as {
         entity_name: string;
@@ -312,22 +317,20 @@ export default function LiveFeedPage() {
     return () => es.close();
   }, []);
 
+  // ── Load more ────────────────────────────────────────────────────
   async function handleLoadMore() {
     if (!cursorRef.current || loadingMore) return;
     setLoadingMore(true);
-
     const params: Record<string, string> = {
       limit: String(PAGE_SIZE),
       until: cursorRef.current,
       story_type: feedMode,
     };
-    if (filterConfidence) params.confidence = filterConfidence;
     if (filterWatchlistId) params.watchlist_id = filterWatchlistId;
-
     try {
       const { stories: older } = await api.stories.list(params);
-      const existingIds = new Set(stories.map((s) => s.id));
-      const fresh = older.filter((s) => !existingIds.has(s.id));
+      const existing = new Set(stories.map((s) => s.id));
+      const fresh = older.filter((s) => !existing.has(s.id));
       setStories((prev) => [...prev, ...fresh]);
       setHasMore(older.length === PAGE_SIZE);
       if (older.length > 0) cursorRef.current = older[older.length - 1].updated_at;
@@ -338,252 +341,838 @@ export default function LiveFeedPage() {
     }
   }
 
-  return (
-    <div>
-      {/* Header */}
-      <div className="mb-4 flex items-center gap-3">
-        <h1 className="text-lg font-semibold">Live Feed</h1>
-        <span
-          className={`h-2 w-2 rounded-full ${connected ? "bg-green-500" : "bg-zinc-600"}`}
-          title={connected ? "Connected" : "Disconnected"}
-        />
-        <span className="text-xs text-zinc-500">
-          {stories.length} stor{stories.length !== 1 ? "ies" : "y"}
-        </span>
+  function selectStory(id: number) {
+    setSelectedId(id);
+    setPhonePanelOpen(true);
+  }
 
-        {/* News / Social toggle */}
-        <div className="flex rounded bg-zinc-800 p-0.5 text-xs">
+  // ── Grouped stories ──────────────────────────────────────────────
+  const grouped = (["widely_reported", "multiple", "unconfirmed"] as const)
+    .map((c) => ({
+      conf: c,
+      rows: displayedStories.filter((s) => s.confidence === c),
+    }))
+    .filter((g) => g.rows.length > 0);
+
+  // ── Panel helpers ────────────────────────────────────────────────
+  const panelTopic =
+    panelStory && panelStory.matched_watchlist_ids.length > 0
+      ? (watchlistNames[panelStory.matched_watchlist_ids[0]] ?? "")
+      : "";
+
+  const sortedItems = selectedDetail
+    ? [...selectedDetail.items].sort((a, b) => {
+        const ta = a.published_at ?? a.seen_at;
+        const tb = b.published_at ?? b.seen_at;
+        return ta.localeCompare(tb);
+      })
+    : null;
+
+  // ── Render ───────────────────────────────────────────────────────
+  return (
+    <>
+      {/* Bar */}
+      <div className="bar">
+        <h1>Feed</h1>
+        <div className="seg">
           {(["news", "social"] as const).map((mode) => (
             <button
               key={mode}
+              className={feedMode === mode ? "on" : ""}
               onClick={() => {
                 setFeedMode(mode);
                 localStorage.setItem("sw_feed_mode", mode);
               }}
-              className={`rounded px-3 py-1 font-medium transition-colors ${
-                feedMode === mode
-                  ? "bg-zinc-600 text-zinc-100"
-                  : "text-zinc-500 hover:text-zinc-300"
-              }`}
             >
               {mode === "news" ? "News" : "Social"}
             </button>
           ))}
         </div>
-
-        <button
-          onClick={() => setShowExportModal(true)}
-          className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
-        >
-          Export CSV
-        </button>
-
-        {/* Notification control */}
-        <div className="ml-auto">
-          {notifyPermission === "unsupported" ? null : notifyPermission === "denied" ? (
-            <span className="text-xs text-zinc-600">
-              Alerts blocked — allow in browser settings
-            </span>
-          ) : (
-            <select
-              value={notifyLevel}
-              onChange={(e) => void handleNotifyLevel(e.target.value as NotifyLevel)}
-              className="rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-500 outline-none focus:ring-1 focus:ring-zinc-600"
-              title="Desktop alert threshold"
-            >
-              <option value="off">Alerts: off</option>
-              <option value="multiple">Alert: 2+ sources</option>
-              <option value="widely_reported">Alert: 3+ sources</option>
-            </select>
-          )}
-        </div>
-      </div>
-
-      {/* Filter bar */}
-      <div className="mb-4 flex flex-wrap gap-2">
-        <select
-          value={filterConfidence}
-          onChange={(e) => {
-            setFilterConfidence(e.target.value);
-            localStorage.setItem("sw_filter_confidence", e.target.value);
+        <span
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+            fontSize: 12,
+            color: connected ? "#4fbf8b" : "#8b8f97",
           }}
-          className="rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
         >
-          {CONFIDENCE_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-
-        {watchlistEntries.map((e) => {
-          const temp = temperatureMap[e.id];
-          const isActive = filterWatchlistId === String(e.id);
-          return (
-            <button
-              key={e.id}
-              onClick={() => {
-                const next = isActive ? "" : String(e.id);
-                setFilterWatchlistId(next);
-                localStorage.setItem("sw_filter_watchlist", next);
-              }}
-              className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-zinc-600 ${isActive ? "bg-zinc-600 text-zinc-100" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"}`}
-            >
-              {temp && temp.ratio > 2 && (
-                <span className="h-1.5 w-1.5 rounded-full bg-red-500" title="Hot topic" />
-              )}
-              {temp && temp.ratio < 0.3 && (
-                <span className="h-1.5 w-1.5 rounded-full bg-blue-400" title="Cold topic" />
-              )}
-              {e.name}
-            </button>
-          );
-        })}
-
-        {(filterConfidence || filterWatchlistId) && (
-          <button
-            onClick={() => {
-              setFilterConfidence("");
-              setFilterWatchlistId("");
-              localStorage.removeItem("sw_filter_confidence");
-              localStorage.removeItem("sw_filter_watchlist");
+          <span
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              background: connected ? "#4fbf8b" : "#8b8f97",
             }}
-            className="rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-300"
-          >
-            Clear filters
-          </button>
+          />
+          {connected ? "Live" : "Off"}
+        </span>
+        <span className="sp" />
+        {/* Notify button */}
+        {notifyPermission !== "unsupported" && notifyPermission !== "denied" && (
+          <div style={{ position: "relative" }}>
+            <button className="b g" onClick={() => setNotifyOpen((o) => !o)}>
+              <svg
+                className="i"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3zM6.5 14h3" />
+              </svg>
+              {notifyLevel === "off"
+                ? "Notify"
+                : notifyLevel === "multiple"
+                ? "2+ sources"
+                : "Widely reported"}
+            </button>
+            {notifyOpen && (
+              <div className="pop" style={{ top: 38, right: 0, width: 220 }}>
+                <p className="s f" style={{ padding: "4px 8px 6px" }}>
+                  Notify me in this browser
+                </p>
+                {(["off", "multiple", "widely_reported"] as const).map((l) => (
+                  <button
+                    key={l}
+                    style={{ display: "flex", width: "100%", padding: "7px 12px" }}
+                    onClick={() => void handleNotifyLevel(l)}
+                  >
+                    <span style={{ flex: 1 }}>
+                      {l === "off"
+                        ? "Off"
+                        : l === "multiple"
+                        ? "Multiple sources"
+                        : "Widely reported"}
+                    </span>
+                    {notifyLevel === l && (
+                      <span style={{ color: "#ff8a5c" }}>✓</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
+        <button className="b" onClick={() => setShowExportModal(true)}>
+          Export
+        </button>
       </div>
 
+      {/* Banners */}
       {trendAlerts.map((alert) => (
         <div
           key={alert.id}
-          className="mb-3 flex items-center justify-between rounded bg-indigo-900/40 px-4 py-2 text-sm text-indigo-300"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "10px 16px",
+            flexShrink: 0,
+            background: "#141210",
+            borderBottom: "1px solid #ff8a5c44",
+            fontSize: 13,
+            color: "#ffc2a8",
+          }}
         >
           <span>
-            Trending: <strong>{alert.entity_name}</strong> mentioned in {alert.story_count} stories in the last 2 hours
+            Trending:{" "}
+            <strong style={{ color: "#eeeff1" }}>{alert.entity_name}</strong> mentioned in{" "}
+            {alert.story_count} stories in the last 2 hours
           </span>
           <button
             onClick={() => setTrendAlerts((prev) => prev.filter((a) => a.id !== alert.id))}
-            className="ml-4 text-indigo-400 hover:text-indigo-200"
+            style={{
+              marginLeft: 16,
+              border: 0,
+              background: "transparent",
+              color: "#8b8f97",
+              fontSize: 18,
+              lineHeight: 1,
+            }}
           >
             ×
           </button>
         </div>
       ))}
-
       {silenceAlerts.map((alert) => (
         <div
           key={alert.id}
-          className="mb-3 flex items-center justify-between rounded bg-amber-900/40 px-4 py-2 text-sm text-amber-300"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "10px 16px",
+            flexShrink: 0,
+            background: "#0f1011",
+            borderBottom: "1px solid #1c1d20",
+            fontSize: 13,
+            color: "#8b8f97",
+          }}
         >
           <span>
-            No new stories for <strong>{alert.watchlist_name}</strong> — usually sees ~{Math.round(alert.avg_daily)}/day
+            No new stories for{" "}
+            <strong style={{ color: "#eeeff1" }}>{alert.watchlist_name}</strong> — usually sees ~
+            {Math.round(alert.avg_daily)}/day
           </span>
           <button
             onClick={() => setSilenceAlerts((prev) => prev.filter((a) => a.id !== alert.id))}
-            className="ml-4 text-amber-400 hover:text-amber-200"
+            style={{
+              marginLeft: 16,
+              border: 0,
+              background: "transparent",
+              color: "#8b8f97",
+              fontSize: 18,
+              lineHeight: 1,
+            }}
           >
             ×
           </button>
         </div>
       ))}
-
       {error && (
-        <div className="mb-4 rounded bg-red-900/40 p-3 text-sm text-red-300">
-          Could not load data: {error}. Is the backend running at http://127.0.0.1:8000?
+        <div
+          style={{
+            padding: "10px 16px",
+            flexShrink: 0,
+            background: "#0f1011",
+            borderBottom: "1px solid #c9344344",
+            fontSize: 13,
+            color: "#f17171",
+          }}
+        >
+          Could not load data: {error}
         </div>
       )}
 
-      {stories.length === 0 && !error && initialLoadedRef.current && (
-        <p className="text-sm text-zinc-500">
-          {feedMode === "social"
-            ? "No social signals yet — Bluesky and Mastodon posts matching your watchlist will appear here."
-            : "No stories yet. Start the backend and wait for items to arrive, or run "}
-          {feedMode === "news" && (
-            <code className="rounded bg-zinc-800 px-1 py-0.5 text-xs">make demo</code>
-          )}
-          {feedMode === "news" && " to inject fixture items."}
-        </p>
-      )}
-
-      {feedMode === "news" && (
-        <div className="space-y-3">
-          {stories.map((story) => (
-            <StoryCard key={story.id} story={story} watchlistNames={watchlistNames} />
-          ))}
-        </div>
-      )}
-
-      {feedMode === "social" && stories.length > 0 && (
-        <div className="space-y-1.5">
-          {stories.map((story) => (
-            <SocialCard key={story.id} story={story} />
-          ))}
-        </div>
-      )}
-
-      {hasMore && (
-        <div className="mt-6 flex justify-center">
-          <button
-            onClick={handleLoadMore}
-            disabled={loadingMore}
-            className="rounded bg-zinc-800 px-5 py-2 text-sm text-zinc-300 hover:bg-zinc-700 disabled:opacity-50"
+      {/* Three-column layout */}
+      <div className="cols" style={{ flex: 1 }}>
+        {/* Column 1: Story list */}
+        <section
+          aria-label="Stories"
+          style={{
+            width: 392,
+            flexShrink: 0,
+            borderRight: "1px solid #1c1d20",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          {/* Mini toolbar */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "10px 12px",
+              flexShrink: 0,
+              borderBottom: "1px solid #1c1d20",
+            }}
           >
-            {loadingMore ? "Loading…" : "Load more"}
+            <div className="seg">
+              <button
+                className={filterConf === 0 ? "on" : ""}
+                onClick={() => setFilterConf(0)}
+              >
+                All
+              </button>
+              <button
+                className={filterConf === 1 ? "on" : ""}
+                onClick={() => setFilterConf(1)}
+                aria-label="Unconfirmed"
+              >
+                <ConfBars conf="unconfirmed" />
+              </button>
+              <button
+                className={filterConf === 2 ? "on" : ""}
+                onClick={() => setFilterConf(2)}
+                aria-label="Multiple sources"
+              >
+                <ConfBars conf="multiple" />
+              </button>
+              <button
+                className={filterConf === 3 ? "on" : ""}
+                onClick={() => setFilterConf(3)}
+                aria-label="Widely reported"
+              >
+                <ConfBars conf="widely_reported" />
+              </button>
+            </div>
+            <select
+              className="b sp"
+              style={{ maxWidth: 128, height: 28, padding: "0 8px" }}
+              value={filterWatchlistId}
+              onChange={(e) => {
+                setFilterWatchlistId(e.target.value);
+                localStorage.setItem("sw_filter_watchlist", e.target.value);
+              }}
+            >
+              <option value="">All topics</option>
+              {watchlistEntries.map((e) => (
+                <option key={e.id} value={String(e.id)}>
+                  {e.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Story rows */}
+          <div className="scroll" style={{ flex: 1, padding: "0 6px 8px" }}>
+            {feedMode === "news" && (
+              <>
+                {displayedStories.length === 0 && initialLoadedRef.current && (
+                  <p className="m" style={{ padding: "32px 12px" }}>
+                    No stories match.{" "}
+                    {filterConf !== 0 || filterWatchlistId ? (
+                      <button
+                        onClick={() => {
+                          setFilterConf(0);
+                          setFilterWatchlistId("");
+                          localStorage.removeItem("sw_filter_watchlist");
+                        }}
+                        style={{ color: "#ff8a5c", background: "none", border: 0, padding: 0, cursor: "pointer" }}
+                      >
+                        Clear filters
+                      </button>
+                    ) : null}
+                  </p>
+                )}
+                {grouped.map((group) => (
+                  <div key={group.conf}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "12px 12px 6px",
+                      }}
+                    >
+                      <h2 style={{ fontSize: 12, fontWeight: 500, color: "#c3c6cc", margin: 0 }}>
+                        {CONF_NAMES[group.conf]}
+                      </h2>
+                      <span className="s f num">{group.rows.length}</span>
+                    </div>
+                    <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                      {group.rows.map((story) => {
+                        const isOn = story.id === (panelStory?.id ?? null);
+                        const wIdx = watchlistEntries.findIndex((e) =>
+                          story.matched_watchlist_ids.includes(e.id)
+                        );
+                        const topicColor = TOPIC_COLORS[wIdx % TOPIC_COLORS.length] ?? "#6aa5ff";
+                        const topic =
+                          story.matched_watchlist_ids.length > 0
+                            ? (watchlistNames[story.matched_watchlist_ids[0]] ?? "")
+                            : "";
+                        return (
+                          <li key={story.id}>
+                            <button
+                              type="button"
+                              className={isOn ? "row on" : "row"}
+                              onClick={() => selectStory(story.id)}
+                            >
+                              <ConfBars conf={story.confidence} />
+                              <span style={{ flex: 1, minWidth: 0 }}>
+                                <span
+                                  className="el"
+                                  style={{ display: "block", fontWeight: 500 }}
+                                >
+                                  {story.headline}
+                                </span>
+                                <span
+                                  className="s f"
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 6,
+                                    marginTop: 1,
+                                  }}
+                                >
+                                  {topic && (
+                                    <span
+                                      className="dot"
+                                      style={{
+                                        width: 6,
+                                        height: 6,
+                                        background: topicColor,
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                  )}
+                                  {topic ? `${topic} · ` : ""}
+                                  {story.source_count}{" "}
+                                  {story.source_count === 1 ? "source" : "sources"}
+                                </span>
+                              </span>
+                              <span className="s f num" style={{ flexShrink: 0 }}>
+                                {fmtAgo(story.updated_at)}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+                {hasMore && (
+                  <div style={{ padding: "12px 12px 4px" }}>
+                    <button
+                      onClick={() => void handleLoadMore()}
+                      disabled={loadingMore}
+                      className="b g"
+                    >
+                      {loadingMore ? "Loading…" : "Load more"}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {feedMode === "social" && (
+              <>
+                {displayedStories.length === 0 && initialLoadedRef.current && (
+                  <p className="m" style={{ padding: "32px 12px" }}>
+                    No social signals yet — Bluesky posts matching your watchlist will appear here.
+                  </p>
+                )}
+                {displayedStories.map((story) => (
+                  <button
+                    key={story.id}
+                    type="button"
+                    className={story.id === (panelStory?.id ?? null) ? "row on" : "row"}
+                    onClick={() => selectStory(story.id)}
+                  >
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span className="el" style={{ display: "block", fontWeight: 500 }}>
+                        {story.headline}
+                      </span>
+                      <span className="s f" style={{ marginTop: 1 }}>
+                        {story.source_count} post{story.source_count !== 1 ? "s" : ""} ·{" "}
+                        {fmtAgo(story.updated_at)}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* Column 2: Article reader */}
+        <article
+          className="scroll"
+          style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}
+        >
+          {!panelStory && (
+            <div
+              style={{
+                flex: 1,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#8b8f97",
+                fontSize: 14,
+              }}
+            >
+              Select a story
+            </div>
+          )}
+
+          {panelStory && (
+            <>
+              {/* Inner bar */}
+              <div className="bar" style={{ borderColor: "#17181a", flexShrink: 0 }}>
+                <span className="m">{panelTopic}</span>
+                {panelTopic && <span className="f">/</span>}
+                <span className="num">#{panelStory.id}</span>
+                <span className="sp" />
+                <Link href="/intel/timeline" className="b g">
+                  View on timeline
+                </Link>
+              </div>
+
+              {/* Content */}
+              <div style={{ padding: "28px 32px 40px", maxWidth: 720, width: "100%" }}>
+                <h2
+                  style={{
+                    fontSize: 22,
+                    lineHeight: "29px",
+                    fontWeight: 600,
+                    letterSpacing: "-.018em",
+                    margin: 0,
+                  }}
+                >
+                  {panelStory.headline}
+                </h2>
+
+                {/* Tags */}
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 6,
+                    marginTop: 14,
+                  }}
+                >
+                  <span className="t" style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                    <ConfBars conf={panelStory.confidence} />
+                    {CONF_NAMES[panelStory.confidence]}
+                  </span>
+                  {panelStory.classifier_result?.intent ? (
+                    <span className="t">{panelStory.classifier_result.intent}</span>
+                  ) : null}
+                </div>
+
+                {/* AI reason */}
+                {aiEnabled && panelStory.classifier_result?.reason && (
+                  <p
+                    style={{
+                      marginTop: 20,
+                      fontSize: 14,
+                      lineHeight: "22px",
+                      color: "#c3c6cc",
+                    }}
+                  >
+                    {panelStory.classifier_result.reason}
+                  </p>
+                )}
+
+                {/* Sources */}
+                <h3 style={{ marginTop: 32, fontSize: 13, fontWeight: 500, margin: "32px 0 0" }}>
+                  Sources{" "}
+                  <span className="f num" style={{ fontWeight: 400 }}>
+                    {panelStory.source_count}
+                  </span>
+                </h3>
+                {loadingDetail && (
+                  <p className="m s" style={{ marginTop: 8 }}>
+                    Loading…
+                  </p>
+                )}
+                {sortedItems && (
+                  <ul
+                    style={{
+                      marginTop: 8,
+                      borderTop: "1px solid #1c1d20",
+                      listStyle: "none",
+                      padding: 0,
+                      margin: "8px 0 0",
+                    }}
+                  >
+                    {sortedItems.map((item: ItemResponse) => (
+                      <li
+                        key={item.id}
+                        style={{ padding: "11px 0", borderBottom: "1px solid #1c1d20" }}
+                      >
+                        <div style={{ display: "flex", gap: 12 }}>
+                          <span style={{ flex: 1, minWidth: 0, fontWeight: 500, fontSize: 14 }}>
+                            {item.title}
+                          </span>
+                          <span className="s f num">
+                            {fmtTime(item.published_at ?? item.seen_at)}
+                          </span>
+                        </div>
+                        <div
+                          className="s"
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: "4px 8px",
+                            marginTop: 4,
+                          }}
+                        >
+                          <span className="m">{item.source_name}</span>
+                          <span className="f">
+                            {item.source === "bluesky" || item.source === "mastodon"
+                              ? "Social, not counted"
+                              : "News outlet"}
+                          </span>
+                          {panelStory.matched_watchlist_ids
+                            .map((wid) => watchlistNames[wid])
+                            .filter(Boolean)
+                            .map((kw) => (
+                              <span key={kw} className="k">
+                                {kw}
+                              </span>
+                            ))}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {/* Activity */}
+                <h3 style={{ marginTop: 32, fontSize: 13, fontWeight: 500, margin: "32px 0 0" }}>
+                  Activity
+                </h3>
+                <ol
+                  style={{
+                    marginTop: 12,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 12,
+                    listStyle: "none",
+                    padding: 0,
+                  }}
+                >
+                  <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <span className="dot" style={{ background: "#8b8f97" }} />
+                    <span className="m" style={{ flex: 1 }}>
+                      <span style={{ color: "#eeeff1" }}>First seen</span>
+                    </span>
+                    <span className="s f num">{fmtTime(panelStory.first_seen_at)}</span>
+                  </li>
+                  {panelStory.source_count > 1 && (
+                    <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <span className="dot" style={{ background: "#6aa5ff" }} />
+                      <span className="m" style={{ flex: 1 }}>
+                        <span style={{ color: "#eeeff1" }}>{panelStory.source_count} sources</span>{" "}
+                        now carry this story
+                      </span>
+                      <span className="s f num">{fmtTime(panelStory.updated_at)}</span>
+                    </li>
+                  )}
+                  {panelStory.confidence !== "unconfirmed" && (
+                    <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <span className="dot" style={{ background: "#ff8a5c" }} />
+                      <span className="m" style={{ flex: 1 }}>
+                        <span style={{ color: "#eeeff1" }}>Confidence</span> changed to{" "}
+                        {panelStory.confidence.replace("_", " ")}
+                      </span>
+                      <span className="s f num">{fmtTime(panelStory.updated_at)}</span>
+                    </li>
+                  )}
+                </ol>
+              </div>
+            </>
+          )}
+        </article>
+
+        {/* Column 3: Properties */}
+        {panelStory && (
+          <aside
+            className="scroll"
+            style={{
+              width: 256,
+              flexShrink: 0,
+              padding: 16,
+              borderLeft: "1px solid #1c1d20",
+              display: "flex",
+              flexDirection: "column",
+              gap: 22,
+            }}
+          >
+            <dl style={{ margin: 0 }}>
+              <div className="pr">
+                <dt>Sources</dt>
+                <dd className="num">{panelStory.source_count}</dd>
+              </div>
+              <div className="pr">
+                <dt>First seen</dt>
+                <dd className="num">{fmtTime(panelStory.first_seen_at)}</dd>
+              </div>
+              <div className="pr">
+                <dt>Updated</dt>
+                <dd className="num">{fmtTime(panelStory.updated_at)}</dd>
+              </div>
+              {aiEnabled && panelStory.classifier_result?.intent && (
+                <div className="pr">
+                  <dt>Intent</dt>
+                  <dd>{panelStory.classifier_result.intent}</dd>
+                </div>
+              )}
+              {aiEnabled && panelStory.classifier_result?.credibility && (
+                <div className="pr">
+                  <dt>Credibility</dt>
+                  <dd>{panelStory.classifier_result.credibility}</dd>
+                </div>
+              )}
+            </dl>
+
+            {panelStory.entities.length > 0 && (
+              <div>
+                <h3 className="s f" style={{ fontWeight: 400, marginBottom: 8, margin: "0 0 8px" }}>
+                  Entities
+                </h3>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {panelStory.entities.map((e) => (
+                    <Link
+                      key={e.name}
+                      href={`/intel/entity/${encodeURIComponent(e.name)}`}
+                      className="t"
+                      style={{ display: "flex", alignItems: "center", gap: 4 }}
+                    >
+                      <span
+                        className="dot"
+                        style={{ width: 6, height: 6, background: "#6aa5ff" }}
+                      />
+                      {e.name}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <h3 className="s f" style={{ fontWeight: 400, marginBottom: 8, margin: "0 0 8px" }}>
+                Tags
+              </h3>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {(localTags[panelStory.id] ?? panelStory.tags).map((tag) => (
+                  <button
+                    key={tag}
+                    className="t"
+                    onClick={() => {
+                      const cur = localTags[panelStory.id] ?? panelStory.tags;
+                      setLocalTags((prev) => ({
+                        ...prev,
+                        [panelStory.id]: cur.filter((t) => t !== tag),
+                      }));
+                    }}
+                  >
+                    {tag} <span className="f">×</span>
+                  </button>
+                ))}
+              </div>
+              <input
+                className="in"
+                style={{ marginTop: 8, width: "100%" }}
+                placeholder="Add a tag, then Enter"
+                value={draftTag}
+                onChange={(e) => setDraftTag(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && draftTag.trim()) {
+                    const t = draftTag.trim().toLowerCase();
+                    const cur = localTags[panelStory.id] ?? panelStory.tags;
+                    if (!cur.includes(t))
+                      setLocalTags((prev) => ({
+                        ...prev,
+                        [panelStory.id]: [...cur, t],
+                      }));
+                    setDraftTag("");
+                  }
+                }}
+              />
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Phone panel overlay */}
+      {phonePanelOpen && panelStory && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto md:hidden"
+          style={{ background: "var(--contour-bg)", padding: 16, paddingBottom: 100 }}
+        >
+          <button
+            onClick={() => setPhonePanelOpen(false)}
+            style={{
+              marginBottom: 12,
+              padding: "4px 12px",
+              border: "1px solid #1c1d20",
+              borderRadius: 20,
+              background: "transparent",
+              color: "#8b8f97",
+              fontSize: 13,
+            }}
+          >
+            ← Back
           </button>
+          <h2
+            style={{
+              fontSize: 17,
+              fontWeight: 600,
+              lineHeight: "24px",
+              letterSpacing: "-.01em",
+            }}
+          >
+            {panelStory.headline}
+          </h2>
+          {loadingDetail && <p className="m s">Loading sources…</p>}
+          {sortedItems && (
+            <ul style={{ listStyle: "none", padding: 0, marginTop: 16 }}>
+              {sortedItems.map((item: ItemResponse) => (
+                <li
+                  key={item.id}
+                  style={{ padding: "9px 0", borderBottom: "1px solid #1c1d20", fontSize: 14 }}
+                >
+                  {item.source_name} · {fmtTime(item.published_at ?? item.seen_at)}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
-      {!hasMore && stories.length > 0 && (
-        <p className="mt-6 text-center text-xs text-zinc-600">
-          {filterConfidence || filterWatchlistId ? "End of filtered results" : "All caught up"}
-        </p>
-      )}
-
+      {/* Export modal */}
       {showExportModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div className="w-80 rounded-lg bg-zinc-900 p-5 shadow-xl">
-            <h2 className="mb-4 text-sm font-semibold text-zinc-100">Export Stories to CSV</h2>
-
-            <div className="mb-3">
-              <label className="mb-1 block text-xs text-zinc-400">Watchlist topic</label>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center"
+          style={{ background: "rgba(0,0,0,0.6)" }}
+        >
+          <div
+            style={{
+              width: 320,
+              padding: 20,
+              borderRadius: "var(--r-panel)",
+              background: "var(--plane)",
+              boxShadow: "0 4px 24px #00000080",
+            }}
+          >
+            <h2 style={{ margin: "0 0 16px", fontSize: 15, fontWeight: 600 }}>
+              Export stories to CSV
+            </h2>
+            <label style={{ display: "block", marginBottom: 10 }}>
+              <span
+                style={{ display: "block", marginBottom: 4, fontSize: 12, color: "#8b8f97" }}
+              >
+                Watchlist topic
+              </span>
               <select
                 value={exportWatchlistId}
                 onChange={(e) => setExportWatchlistId(e.target.value)}
-                className="w-full rounded bg-zinc-800 px-2 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
+                className="field"
               >
                 <option value="">All topics</option>
                 {watchlistEntries.map((e) => (
-                  <option key={e.id} value={String(e.id)}>{e.name}</option>
+                  <option key={e.id} value={String(e.id)}>
+                    {e.name}
+                  </option>
                 ))}
               </select>
-            </div>
-
-            <div className="mb-3">
-              <label className="mb-1 block text-xs text-zinc-400">From date</label>
+            </label>
+            <label style={{ display: "block", marginBottom: 10 }}>
+              <span
+                style={{ display: "block", marginBottom: 4, fontSize: 12, color: "#8b8f97" }}
+              >
+                From date
+              </span>
               <input
                 type="date"
                 value={exportFromDate}
                 onChange={(e) => setExportFromDate(e.target.value)}
-                className="w-full rounded bg-zinc-800 px-2 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
+                className="field"
               />
-            </div>
-
-            <div className="mb-5">
-              <label className="mb-1 block text-xs text-zinc-400">To date</label>
+            </label>
+            <label style={{ display: "block", marginBottom: 20 }}>
+              <span
+                style={{ display: "block", marginBottom: 4, fontSize: 12, color: "#8b8f97" }}
+              >
+                To date
+              </span>
               <input
                 type="date"
                 value={exportToDate}
                 onChange={(e) => setExportToDate(e.target.value)}
-                className="w-full rounded bg-zinc-800 px-2 py-1.5 text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
+                className="field"
               />
-            </div>
-
-            <div className="flex justify-end gap-2">
+            </label>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button
                 onClick={() => setShowExportModal(false)}
-                className="rounded px-3 py-1.5 text-xs text-zinc-400 hover:text-zinc-200"
+                className="btn-ghost"
+                style={{ height: 36, padding: "0 14px", fontSize: 13 }}
               >
                 Cancel
               </button>
@@ -595,7 +1184,8 @@ export default function LiveFeedPage() {
                 })}
                 download="signal-watcher-export.csv"
                 onClick={() => setShowExportModal(false)}
-                className="rounded bg-indigo-700 px-3 py-1.5 text-xs text-white hover:bg-indigo-600"
+                className="btn-accent"
+                style={{ height: 36, padding: "0 14px", fontSize: 13 }}
               >
                 Download
               </a>
@@ -603,6 +1193,6 @@ export default function LiveFeedPage() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

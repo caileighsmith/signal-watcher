@@ -126,8 +126,37 @@ export interface DigestTopicResult {
 }
 
 export interface DigestResponse {
+  id?: number;
   topics: DigestTopicResult[];
   generated_at: string;
+}
+
+export interface DigestListItem {
+  id: number;
+  generated_at: string;
+  topic_count: number;
+}
+
+export interface SitrepResponse {
+  id?: number;
+  situation: string;
+  key_developments: string[];
+  key_entities: string[];
+  confidence_assessment: string;
+  gaps: string;
+  recommended_focus: string;
+  story_count: number;
+  generated_at: string;
+  watchlist_id?: number | null;
+  watchlist_name?: string;
+}
+
+export interface SitrepListItem {
+  id: number;
+  generated_at: string;
+  watchlist_id: number | null;
+  watchlist_name: string;
+  story_count: number;
 }
 
 export interface WatchlistTemperature {

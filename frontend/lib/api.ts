@@ -1,6 +1,9 @@
 import type {
   AppSettings,
+  DigestListItem,
   DigestResponse,
+  SitrepListItem,
+  SitrepResponse,
   SourceHealth,
   StoryListResponse,
   StoryWithItems,
@@ -80,6 +83,14 @@ export const api = {
   },
   digest: {
     generate: () => get<DigestResponse>("/api/digest"),
+    history: () => get<DigestListItem[]>("/api/digest/history"),
+    getById: (id: number) => get<DigestResponse>(`/api/digest/${id}`),
+  },
+  sitrep: {
+    generate: (body: { days: number; watchlist_id: number | null }) =>
+      post<SitrepResponse>("/api/intel/sitrep", body),
+    history: () => get<SitrepListItem[]>("/api/intel/sitrep/history"),
+    getById: (id: number) => get<SitrepResponse>(`/api/intel/sitrep/${id}`),
   },
   webhooks: {
     test: () => post<{ ok: string }>("/api/webhooks/test", {}),

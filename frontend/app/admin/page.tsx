@@ -1,8 +1,5 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
-
-// ── Types ────────────────────────────────────────────────────────────────────
+import { useCallback, useEffect, useState } from "react";
 
 interface AdminStatus {
   schema_version: number;
@@ -14,657 +11,415 @@ interface AdminStatus {
   collector_states: Record<string, "running" | "stopped">;
 }
 
-interface WebhookUrls {
-  breaking: string;
-  digest: string;
-  cold_story: string;
-  trend: string;
-  silence: string;
+interface SourceHealth {
+  source_id: string;
+  source_name: string;
+  enabled: boolean;
 }
 
-interface AiStatus {
-  gemini_configured: boolean;
-  anthropic_configured: boolean;
-  openai_configured: boolean;
+type Webhooks = Record<string, string>;
+
+const ALERT_TYPES = ["breaking", "digest", "cold_story", "trend", "silence"] as const;
+
+const plane: React.CSSProperties = {
+  background: "var(--plane)",
+  borderRadius: "var(--r-plane)",
+  boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
+};
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-const TOKEN_KEY = "sw_admin_token";
-
-function getToken(): string {
-  return typeof window !== "undefined" ? (localStorage.getItem(TOKEN_KEY) ?? "") : "";
+function formatUptime(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return `${h}h ${m}m`;
 }
 
-async function adminFetch<T>(
-  path: string,
-  opts: RequestInit = {},
-): Promise<T> {
-  const token = getToken();
-  const res = await fetch(path, {
-    ...opts,
-    headers: {
-      "Content-Type": "application/json",
-      "x-admin-token": token,
-      ...(opts.headers as Record<string, string> | undefined),
-    },
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({})) as { detail?: string };
-    throw new Error(body.detail ?? `${res.status}`);
-  }
-  return res.json() as Promise<T>;
-}
-
-function formatBytes(b: number): string {
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatUptime(s: number): string {
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
-}
-
-// ── Sub-components ───────────────────────────────────────────────────────────
-
-function StatusDot({ running }: { running: boolean }) {
-  return (
-    <span
-      className={`inline-block h-2 w-2 rounded-full ${running ? "bg-green-500" : "bg-red-500"}`}
-    />
-  );
-}
-
-function SectionHeading({ children }: { children: React.ReactNode }) {
-  return (
-    <h2 className="mb-3 text-sm font-medium text-zinc-400 uppercase tracking-wider">
-      {children}
-    </h2>
-  );
-}
-
-// ── Login Screen ─────────────────────────────────────────────────────────────
-
-function LoginForm({ onLogin }: { onLogin: () => void }) {
+export default function AdminPage() {
+  const [token, setToken] = useState("");
+  const [authed, setAuthed] = useState(false);
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
 
-  async function submit(e: React.FormEvent) {
+  const [status, setStatus] = useState<AdminStatus | null>(null);
+  const [sources, setSources] = useState<SourceHealth[]>([]);
+  const [webhooks, setWebhooks] = useState<Webhooks>({});
+  const [webhookDraft, setWebhookDraft] = useState<Webhooks>({});
+  const [webhookSaved, setWebhookSaved] = useState<Record<string, boolean>>({});
+
+  const [clearBusy, setClearBusy] = useState(false);
+  const [wipeBusy, setWipeBusy] = useState(false);
+  const [wipeConfirm, setWipeConfirm] = useState(false);
+  const [pauseBusy, setPauseBusy] = useState(false);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  function adminHeaders() {
+    return { "x-admin-token": token, "Content-Type": "application/json" };
+  }
+
+  const loadData = useCallback(async (tok: string) => {
+    const h = { "x-admin-token": tok };
+    const [st, src, wh] = await Promise.all([
+      fetch("/api/admin/status", { headers: h }).then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/sources", { headers: h }).then((r) => (r.ok ? r.json() : [])),
+      fetch("/api/admin/webhooks", { headers: h }).then((r) => (r.ok ? r.json() : {})),
+    ]);
+    if (st) setStatus(st as AdminStatus);
+    if (Array.isArray(src)) setSources(src as SourceHealth[]);
+    if (wh) {
+      setWebhooks(wh as Webhooks);
+      setWebhookDraft(wh as Webhooks);
+    }
+  }, []);
+
+  async function signIn(e: React.FormEvent) {
     e.preventDefault();
-    setLoading(true);
-    setError(null);
+    setAuthBusy(true);
+    setAuthError(null);
     try {
-      await fetch("/api/admin/auth", {
+      const r = await fetch("/api/admin/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password }),
-      }).then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({})) as { detail?: string };
-          throw new Error(body.detail ?? `${res.status}`);
-        }
       });
-      localStorage.setItem(TOKEN_KEY, password);
-      onLogin();
-    } catch (err) {
-      setError(String(err).replace("Error: ", ""));
+      if (!r.ok) {
+        const d = await r.json() as { detail?: string };
+        setAuthError(d.detail ?? "Incorrect password");
+        return;
+      }
+      setToken(password); // token = password (sent as x-admin-token)
+      setAuthed(true);
+      await loadData(password);
+    } catch {
+      setAuthError("Could not reach backend.");
     } finally {
-      setLoading(false);
+      setAuthBusy(false);
     }
   }
 
-  return (
-    <div className="flex min-h-[60vh] items-center justify-center">
-      <form onSubmit={(e) => void submit(e)} className="w-full max-w-sm space-y-4">
-        <h1 className="text-lg font-semibold">Admin</h1>
-        <p className="text-sm text-zinc-500">
-          Enter the admin password from{" "}
-          <code className="rounded bg-zinc-800 px-1 text-zinc-400">backend/.env</code>{" "}
-          (<code className="text-zinc-400">ADMIN_PASSWORD</code>).
-        </p>
-        <input
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Password"
-          autoFocus
-          className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-        />
-        {error && <p className="text-xs text-red-400">{error}</p>}
-        <button
-          type="submit"
-          disabled={loading || !password}
-          className="w-full rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-        >
-          {loading ? "Checking…" : "Sign in"}
-        </button>
-      </form>
-    </div>
-  );
-}
-
-// ── Section 1: System Health ─────────────────────────────────────────────────
-
-function HealthSection() {
-  const [status, setStatus] = useState<AdminStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
   useEffect(() => {
-    adminFetch<AdminStatus>("/api/admin/status")
-      .then(setStatus)
-      .catch((e: unknown) => setError(String(e)));
-  }, []);
-
-  if (error) return <p className="text-xs text-red-400">{error}</p>;
-  if (!status) return <p className="text-xs text-zinc-500">Loading…</p>;
-
-  return (
-    <div className="rounded-lg bg-zinc-900 px-4 py-4 space-y-3">
-      <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-sm sm:grid-cols-3">
-        <div>
-          <span className="text-zinc-500">Schema version</span>
-          <span className="ml-2 text-zinc-200">{status.schema_version}</span>
-        </div>
-        <div>
-          <span className="text-zinc-500">Stories</span>
-          <span className="ml-2 text-zinc-200">{status.story_count.toLocaleString()}</span>
-        </div>
-        <div>
-          <span className="text-zinc-500">Items (24 h)</span>
-          <span className="ml-2 text-zinc-200">{status.items_last_24h.toLocaleString()}</span>
-        </div>
-        <div>
-          <span className="text-zinc-500">DB size</span>
-          <span className="ml-2 text-zinc-200">{formatBytes(status.db_size_bytes)}</span>
-        </div>
-        <div>
-          <span className="text-zinc-500">Uptime</span>
-          <span className="ml-2 text-zinc-200">{formatUptime(status.uptime_seconds)}</span>
-        </div>
-      </div>
-
-      <div className="border-t border-zinc-800 pt-3">
-        <p className="mb-2 text-xs text-zinc-500 uppercase tracking-wider">Collectors</p>
-        <div className="flex flex-wrap gap-3">
-          {Object.entries(status.collector_states).map(([id, state]) => (
-            <span key={id} className="flex items-center gap-1.5 text-xs text-zinc-300">
-              <StatusDot running={state === "running"} />
-              {id}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Section 2: Slack Webhooks ─────────────────────────────────────────────────
-
-const WEBHOOK_LABELS: Record<string, string> = {
-  breaking: "Breaking",
-  digest: "Digest",
-  cold_story: "Cold Story",
-  trend: "Trend",
-  silence: "Silence",
-};
-
-function WebhooksSection() {
-  const [webhooks, setWebhooks] = useState<WebhookUrls | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [saveState, setSaveState] = useState<Record<string, "idle" | "loading" | "ok" | "error">>({});
-  const [saveMsg, setSaveMsg] = useState<Record<string, string>>({});
-  const [testState, setTestState] = useState<Record<string, "idle" | "loading" | "ok" | "error">>({});
-  const [testMsg, setTestMsg] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    adminFetch<WebhookUrls>("/api/admin/webhooks")
-      .then((data) => {
-        setWebhooks(data);
-        setDrafts({ ...data });
-      })
-      .catch(() => undefined);
-  }, []);
+    if (!authed) return;
+    const id = setInterval(() => void loadData(token), 10_000);
+    return () => clearInterval(id);
+  }, [authed, token, loadData]);
 
   async function saveWebhook(type: string) {
-    setSaveState((p) => ({ ...p, [type]: "loading" }));
-    setSaveMsg((p) => ({ ...p, [type]: "" }));
-    try {
-      await adminFetch<{ ok: string }>(`/api/admin/webhooks/${type}`, {
-        method: "PUT",
-        body: JSON.stringify({ url: drafts[type] ?? "" }),
-      });
-      setWebhooks((prev) => prev ? { ...prev, [type]: drafts[type] ?? "" } : prev);
-      setSaveState((p) => ({ ...p, [type]: "ok" }));
-      setSaveMsg((p) => ({ ...p, [type]: "Saved" }));
-    } catch (e: unknown) {
-      setSaveState((p) => ({ ...p, [type]: "error" }));
-      setSaveMsg((p) => ({ ...p, [type]: String(e).replace("Error: ", "") }));
-    }
+    const url = webhookDraft[type] ?? "";
+    await fetch(`/api/admin/webhooks/${type}`, {
+      method: "PUT",
+      headers: adminHeaders(),
+      body: JSON.stringify({ url }),
+    });
+    setWebhooks((prev) => ({ ...prev, [type]: url }));
+    setWebhookSaved((prev) => ({ ...prev, [type]: true }));
+    setTimeout(() => setWebhookSaved((prev) => ({ ...prev, [type]: false })), 2000);
   }
 
   async function testWebhook(type: string) {
-    setTestState((p) => ({ ...p, [type]: "loading" }));
-    setTestMsg((p) => ({ ...p, [type]: "" }));
-    try {
-      await adminFetch<{ ok: string }>(`/api/admin/webhooks/test/${type}`, { method: "POST" });
-      setTestState((p) => ({ ...p, [type]: "ok" }));
-      setTestMsg((p) => ({ ...p, [type]: "Sent" }));
-    } catch (e: unknown) {
-      setTestState((p) => ({ ...p, [type]: "error" }));
-      setTestMsg((p) => ({ ...p, [type]: String(e).replace("Error: ", "") }));
-    }
+    const r = await fetch(`/api/admin/webhooks/test/${type}`, {
+      method: "POST",
+      headers: adminHeaders(),
+    });
+    const d = await r.json() as { detail?: string };
+    setActionMsg(r.ok ? `Test sent for ${type}.` : (d.detail ?? "Test failed."));
+    setTimeout(() => setActionMsg(null), 3000);
   }
 
-  if (!webhooks) return <p className="text-xs text-zinc-500">Loading…</p>;
+  async function clearLabels() {
+    if (!confirm("Clear all AI labels? They will be re-generated on next collection.")) return;
+    setClearBusy(true);
+    await fetch("/api/admin/classifier/clear-all", { method: "POST", headers: adminHeaders() });
+    setClearBusy(false);
+    setActionMsg("AI labels cleared.");
+    setTimeout(() => setActionMsg(null), 3000);
+  }
+
+  async function wipeDatabase() {
+    setWipeBusy(true);
+    const r = await fetch("/api/admin/wipe", {
+      method: "POST",
+      headers: adminHeaders(),
+      body: JSON.stringify({ confirm: "DELETE" }),
+    });
+    setWipeBusy(false);
+    setWipeConfirm(false);
+    if (r.ok) {
+      setActionMsg("Database wiped.");
+      await loadData(token);
+    } else {
+      const d = await r.json() as { detail?: string };
+      setActionMsg(`Wipe failed: ${d.detail ?? "unknown error"}`);
+    }
+    setTimeout(() => setActionMsg(null), 4000);
+  }
+
+  async function pauseAll() {
+    setPauseBusy(true);
+    await fetch("/api/admin/collectors/pause", { method: "POST", headers: adminHeaders() });
+    setPauseBusy(false);
+    setActionMsg("All collectors paused.");
+    await loadData(token);
+    setTimeout(() => setActionMsg(null), 3000);
+  }
+
+  async function resumeAll() {
+    setPauseBusy(true);
+    await fetch("/api/admin/collectors/resume", { method: "POST", headers: adminHeaders() });
+    setPauseBusy(false);
+    setActionMsg("Collectors resumed.");
+    await loadData(token);
+    setTimeout(() => setActionMsg(null), 3000);
+  }
+
+  const StatCard = ({ label, value }: { label: string; value: string | number }) => (
+    <div style={{ ...plane, padding: "16px 20px" }}>
+      <div style={{ fontSize: 32, fontWeight: 700, lineHeight: 1, margin: "0 0 4px" }}>{value}</div>
+      <div style={{ fontSize: 12, color: "var(--ink-muted)", fontWeight: 500, textTransform: "uppercase" as const, letterSpacing: "0.06em" }}>{label}</div>
+    </div>
+  );
+
+  if (!authed) {
+    return (
+      <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div style={{ padding: 40, borderRadius: "var(--r-panel)", width: 360, maxWidth: "90vw", border: "1px solid var(--border)", background: "var(--plane)" }}>
+          <h1 style={{ fontSize: 20, fontWeight: 600, margin: "0 0 24px", textAlign: "center" as const }}>Admin</h1>
+          <form onSubmit={(e) => void signIn(e)}>
+            <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>
+              Password
+            </label>
+            <input
+              type="password"
+              autoFocus
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="field"
+              style={{ marginBottom: 8 }}
+              placeholder="ADMIN_PASSWORD from .env"
+            />
+            {authError && (
+              <p style={{ fontSize: 12, color: "var(--danger-text)", margin: "0 0 10px" }}>{authError}</p>
+            )}
+            <button
+              type="submit"
+              disabled={authBusy || !password}
+              className="btn-accent"
+              style={{ width: "100%", height: 40 }}
+            >
+              {authBusy ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+          <p style={{ marginTop: 16, fontSize: 12, color: "var(--ink-muted)", textAlign: "center" as const }}>
+            Set <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>ADMIN_PASSWORD</code> in backend/.env
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const allRunning = status ? Object.values(status.collector_states).every((s) => s === "running") : false;
+  const anyRunning = status ? Object.values(status.collector_states).some((s) => s === "running") : false;
 
   return (
-    <div className="rounded-lg bg-zinc-900 divide-y divide-zinc-800">
-      {(Object.keys(WEBHOOK_LABELS) as (keyof WebhookUrls)[]).map((type) => {
-        const ss = saveState[type] ?? "idle";
-        const ts = testState[type] ?? "idle";
-        const hasUrl = !!(webhooks[type]);
-        return (
-          <div key={type} className="px-4 py-3 space-y-2">
-            <div className="flex items-center gap-2">
-              <span className="w-28 shrink-0 text-sm text-zinc-200">{WEBHOOK_LABELS[type]}</span>
-              <input
-                type="text"
-                value={drafts[type] ?? ""}
-                onChange={(e) => setDrafts((p) => ({ ...p, [type]: e.target.value }))}
-                placeholder="https://hooks.slack.com/…"
-                className="min-w-0 flex-1 rounded bg-zinc-800 px-2 py-1 text-xs text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-              />
-              <button
-                onClick={() => void saveWebhook(type)}
-                disabled={ss === "loading"}
-                className="shrink-0 rounded bg-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-600 disabled:opacity-50"
-              >
-                {ss === "loading" ? "Saving…" : "Save"}
-              </button>
-              <button
-                onClick={() => void testWebhook(type)}
-                disabled={ts === "loading" || !hasUrl}
-                className="shrink-0 rounded bg-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-600 disabled:opacity-50"
-              >
-                {ts === "loading" ? "Sending…" : "Test"}
-              </button>
+    <>
+      <div className="bar">
+        <h1 style={{ fontSize: 13, fontWeight: 500, margin: 0 }}>Admin</h1>
+        <button onClick={() => { setAuthed(false); setToken(""); setPassword(""); }} className="b g">Sign out</button>
+        {status && (
+          <span className="sp m s">schema v{status.schema_version} · up {formatUptime(status.uptime_seconds)}</span>
+        )}
+      </div>
+      <div className="scroll" style={{ flex: 1, padding: "16px" }}>
+
+      {actionMsg && (
+        <div style={{ ...plane, padding: "12px 16px", marginBottom: 20, fontSize: 14 }}>
+          {actionMsg}
+        </div>
+      )}
+
+      {/* Stats grid */}
+      {status && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 24 }}>
+          <StatCard label="Stories" value={status.story_count.toLocaleString()} />
+          <StatCard label="Items total" value={status.item_count.toLocaleString()} />
+          <StatCard label="Items (24h)" value={status.items_last_24h.toLocaleString()} />
+          <StatCard label="DB size" value={formatBytes(status.db_size_bytes)} />
+          <StatCard label="Uptime" value={formatUptime(status.uptime_seconds)} />
+        </div>
+      )}
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
+        {/* Left column */}
+        <div style={{ flex: "1 1 500px", minWidth: 0 }}>
+          {/* Webhooks */}
+          <div style={{ ...plane, padding: 20, marginBottom: 20 }}>
+            <h2 style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-muted)", textTransform: "uppercase" as const, letterSpacing: "0.08em", margin: "0 0 16px" }}>
+              Slack Webhooks
+            </h2>
+            {ALERT_TYPES.map((type) => (
+              <div key={type} style={{ marginBottom: 12 }}>
+                <label style={{ display: "block", fontSize: 12, color: "var(--ink-muted)", marginBottom: 4, textTransform: "capitalize" as const }}>
+                  {type.replace("_", " ")}
+                </label>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    type="url"
+                    value={webhookDraft[type] ?? ""}
+                    onChange={(e) => setWebhookDraft((prev) => ({ ...prev, [type]: e.target.value }))}
+                    placeholder="https://hooks.slack.com/services/…"
+                    className="field"
+                    style={{ flex: 1, fontSize: 12 }}
+                  />
+                  <button
+                    onClick={() => void saveWebhook(type)}
+                    className="btn-ghost"
+                    style={{ height: 40, padding: "0 12px", fontSize: 12, flexShrink: 0 }}
+                  >
+                    {webhookSaved[type] ? "Saved!" : "Save"}
+                  </button>
+                  {webhooks[type] && (
+                    <button
+                      onClick={() => void testWebhook(type)}
+                      style={{ height: 40, padding: "0 10px", fontSize: 12, flexShrink: 0, border: "1px solid var(--border)", borderRadius: "var(--r-pill)", background: "none", color: "var(--ink-muted)", cursor: "pointer" }}
+                    >
+                      Test
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right column */}
+        <div style={{ flex: "1 1 500px", minWidth: 0 }}>
+          {/* Collectors */}
+          {status && (
+            <div style={{ ...plane, padding: 20, marginBottom: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <h2 style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-muted)", textTransform: "uppercase" as const, letterSpacing: "0.08em", margin: 0 }}>
+                  Collectors
+                </h2>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    onClick={() => void pauseAll()}
+                    disabled={pauseBusy || !anyRunning}
+                    className="btn-ghost"
+                    style={{ height: 30, padding: "0 12px", fontSize: 12 }}
+                  >
+                    Pause all
+                  </button>
+                  <button
+                    onClick={() => void resumeAll()}
+                    disabled={pauseBusy || allRunning}
+                    className="btn-ghost"
+                    style={{ height: 30, padding: "0 12px", fontSize: 12 }}
+                  >
+                    Resume all
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                {sources.map((src) => {
+                  const state = status.collector_states[src.source_id] ?? "stopped";
+                  const running = state === "running";
+                  return (
+                    <div key={src.source_id} style={{
+                      padding: "10px 12px", borderRadius: "var(--r-plane)",
+                      border: "1px solid var(--line)",
+                      background: running ? "rgba(47,105,228,0.06)" : "var(--plane-sunk)",
+                    }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <span style={{ fontSize: 13, fontWeight: 500 }}>{src.source_name}</span>
+                        <span style={{
+                          fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: "var(--r-pill)",
+                          background: !src.enabled ? "transparent" : running ? "rgba(47,105,228,0.2)" : "rgba(201,52,67,0.15)",
+                          color: !src.enabled ? "var(--ink-muted)" : running ? "var(--accent-ink)" : "var(--danger-text)",
+                          border: `1px solid ${!src.enabled ? "var(--line)" : running ? "rgba(47,105,228,0.3)" : "rgba(201,52,67,0.3)"}`,
+                        }}>
+                          {!src.enabled ? "Disabled" : running ? "Running" : "Stopped"}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            {(saveMsg[type] || testMsg[type]) && (
-              <div className="flex gap-4 pl-[7.5rem] text-xs">
-                {saveMsg[type] && (
-                  <span className={ss === "error" ? "text-red-400" : "text-green-500"}>
-                    {saveMsg[type]}
-                  </span>
-                )}
-                {testMsg[type] && (
-                  <span className={ts === "error" ? "text-red-400" : "text-green-500"}>
-                    {testMsg[type]}
-                  </span>
+          )}
+
+          {/* Danger zone */}
+          <div style={{ ...plane, padding: 20, border: "1px solid rgba(201,52,67,0.3)" }}>
+            <h2 style={{ fontSize: 13, fontWeight: 600, color: "var(--danger-text)", textTransform: "uppercase" as const, letterSpacing: "0.08em", margin: "0 0 16px" }}>
+              Danger Zone
+            </h2>
+            <div style={{ display: "flex", flexDirection: "column" as const, gap: 14 }}>
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 2 }}>Clear AI labels</div>
+                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                    Remove all Gemini-assigned confidence and intent labels. Re-generated on next collection.
+                  </div>
+                </div>
+                <button
+                  onClick={() => void clearLabels()}
+                  disabled={clearBusy}
+                  style={{
+                    flexShrink: 0, height: 32, padding: "0 14px", fontSize: 13,
+                    border: "1px solid var(--danger-fill)", borderRadius: "var(--r-pill)",
+                    background: "none", color: "var(--danger-text)", cursor: "pointer",
+                  }}
+                >
+                  {clearBusy ? "Clearing…" : "Clear labels"}
+                </button>
+              </div>
+              <div style={{ height: 1, background: "var(--line)" }} />
+              <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 2 }}>Wipe everything</div>
+                  <div style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                    Delete all stories, items, and clusters. Watchlist and settings are preserved. Cannot be undone.
+                  </div>
+                </div>
+                {!wipeConfirm ? (
+                  <button
+                    onClick={() => setWipeConfirm(true)}
+                    style={{
+                      flexShrink: 0, height: 32, padding: "0 14px", fontSize: 13,
+                      border: "1px solid var(--danger-fill)", borderRadius: "var(--r-pill)",
+                      background: "rgba(201,52,67,0.12)", color: "var(--danger-text)", cursor: "pointer",
+                    }}
+                  >
+                    Wipe data
+                  </button>
+                ) : (
+                  <div style={{ flexShrink: 0, display: "flex", gap: 6 }}>
+                    <button onClick={() => setWipeConfirm(false)} className="btn-ghost" style={{ height: 32, padding: "0 12px", fontSize: 13 }}>
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => void wipeDatabase()}
+                      disabled={wipeBusy}
+                      style={{
+                        height: 32, padding: "0 14px", fontSize: 13, border: "none",
+                        borderRadius: "var(--r-pill)", background: "var(--danger-fill)", color: "#fff", cursor: "pointer",
+                      }}
+                    >
+                      {wipeBusy ? "Wiping…" : "Yes, wipe"}
+                    </button>
+                  </div>
                 )}
               </div>
-            )}
+            </div>
           </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// ── Section 3: API Keys ───────────────────────────────────────────────────────
-
-function ApiKeysSection() {
-  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
-  const [aiTestState, setAiTestState] = useState<"idle" | "loading" | "ok" | "error">("idle");
-  const [aiTestMsg, setAiTestMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetch("/api/settings/ai-status")
-      .then((r) => r.json())
-      .then((d: AiStatus) => setAiStatus(d))
-      .catch(() => undefined);
-  }, []);
-
-  async function testGemini() {
-    setAiTestState("loading");
-    setAiTestMsg(null);
-    try {
-      const res = await fetch("/api/ai/test", { method: "POST" });
-      const data = await res.json() as { response?: string; detail?: string };
-      if (!res.ok) {
-        setAiTestMsg(data.detail ?? "Unknown error");
-        setAiTestState("error");
-      } else {
-        setAiTestMsg(data.response ?? "OK");
-        setAiTestState("ok");
-      }
-    } catch (e: unknown) {
-      setAiTestMsg(String(e));
-      setAiTestState("error");
-    }
-  }
-
-  const rows: Array<{ id: keyof AiStatus; label: string; testable: boolean }> = [
-    { id: "gemini_configured", label: "Gemini", testable: true },
-    { id: "anthropic_configured", label: "Anthropic", testable: false },
-    { id: "openai_configured", label: "OpenAI", testable: false },
-  ];
-
-  return (
-    <div className="rounded-lg bg-zinc-900 divide-y divide-zinc-800">
-      {rows.map(({ id, label, testable }) => {
-        const configured = aiStatus?.[id] ?? false;
-        return (
-          <div key={id} className="flex items-center gap-4 px-4 py-3">
-            <span className="w-28 text-sm text-zinc-200">{label}</span>
-            {configured ? (
-              <span className="text-xs font-medium text-green-500">Configured</span>
-            ) : (
-              <span className="text-xs text-zinc-600">Not configured</span>
-            )}
-            {testable && configured && (
-              <>
-                <button
-                  onClick={() => void testGemini()}
-                  disabled={aiTestState === "loading"}
-                  className="ml-auto rounded bg-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-600 disabled:opacity-50"
-                >
-                  {aiTestState === "loading" ? "Testing…" : "Test"}
-                </button>
-                {aiTestMsg && (
-                  <span
-                    className={`max-w-xs truncate text-xs ${
-                      aiTestState === "error" ? "text-red-400" : "text-green-500"
-                    }`}
-                  >
-                    {aiTestMsg}
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// ── Section 4: Operations ─────────────────────────────────────────────────────
-
-function OperationsSection() {
-  const [pauseState, setPauseState] = useState<"idle" | "loading" | "done" | "error">("idle");
-  const [resumeState, setResumeState] = useState<"idle" | "loading" | "done" | "error">("idle");
-  const [clearState, setClearState] = useState<"idle" | "loading" | "done" | "error">("idle");
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [opMsg, setOpMsg] = useState<Record<string, string>>({});
-
-  async function pauseCollectors() {
-    setPauseState("loading");
-    try {
-      const r = await adminFetch<{ paused: string[] }>("/api/admin/collectors/pause", { method: "POST" });
-      setPauseState("done");
-      setOpMsg((p) => ({ ...p, pause: `Paused: ${r.paused.join(", ") || "none"}` }));
-    } catch (e: unknown) {
-      setPauseState("error");
-      setOpMsg((p) => ({ ...p, pause: String(e).replace("Error: ", "") }));
-    }
-  }
-
-  async function resumeCollectors() {
-    setResumeState("loading");
-    try {
-      const r = await adminFetch<{ resumed: string[] }>("/api/admin/collectors/resume", { method: "POST" });
-      setResumeState("done");
-      setOpMsg((p) => ({ ...p, resume: `Resumed: ${r.resumed.join(", ") || "none"}` }));
-    } catch (e: unknown) {
-      setResumeState("error");
-      setOpMsg((p) => ({ ...p, resume: String(e).replace("Error: ", "") }));
-    }
-  }
-
-  async function clearClassifications() {
-    setClearState("loading");
-    setConfirmClear(false);
-    try {
-      await adminFetch<{ ok: boolean }>("/api/admin/classifier/clear-all", { method: "POST" });
-      setClearState("done");
-      setOpMsg((p) => ({ ...p, clear: "All AI classifications cleared." }));
-    } catch (e: unknown) {
-      setClearState("error");
-      setOpMsg((p) => ({ ...p, clear: String(e).replace("Error: ", "") }));
-    }
-  }
-
-  return (
-    <div className="rounded-lg bg-zinc-900 px-4 py-4 space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          onClick={() => void pauseCollectors()}
-          disabled={pauseState === "loading"}
-          className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-        >
-          {pauseState === "loading" ? "Pausing…" : "Pause all collectors"}
-        </button>
-        {opMsg.pause && (
-          <span className={`text-xs ${pauseState === "error" ? "text-red-400" : "text-zinc-400"}`}>
-            {opMsg.pause}
-          </span>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          onClick={() => void resumeCollectors()}
-          disabled={resumeState === "loading"}
-          className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-        >
-          {resumeState === "loading" ? "Resuming…" : "Resume all collectors"}
-        </button>
-        {opMsg.resume && (
-          <span className={`text-xs ${resumeState === "error" ? "text-red-400" : "text-zinc-400"}`}>
-            {opMsg.resume}
-          </span>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3">
-        {!confirmClear ? (
-          <button
-            onClick={() => setConfirmClear(true)}
-            className="rounded bg-red-900/60 px-4 py-2 text-sm font-medium text-red-300 hover:bg-red-900"
-          >
-            Clear all AI classifications
-          </button>
-        ) : (
-          <>
-            <span className="text-sm text-zinc-400">Are you sure?</span>
-            <button
-              onClick={() => void clearClassifications()}
-              disabled={clearState === "loading"}
-              className="rounded bg-red-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-red-600 disabled:opacity-50"
-            >
-              {clearState === "loading" ? "Clearing…" : "Yes, clear"}
-            </button>
-            <button
-              onClick={() => setConfirmClear(false)}
-              className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-600"
-            >
-              Cancel
-            </button>
-          </>
-        )}
-        {opMsg.clear && (
-          <span className={`text-xs ${clearState === "error" ? "text-red-400" : "text-zinc-400"}`}>
-            {opMsg.clear}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ── Wipe Section ─────────────────────────────────────────────────────────────
-
-function WipeSection() {
-  const [confirm, setConfirm] = useState("");
-  const [state, setState] = useState<"idle" | "loading" | "done">("idle");
-  const [error, setError] = useState("");
-  const router = useRouter();
-
-  const ready = confirm === "DELETE";
-
-  async function wipe() {
-    if (!ready) return;
-    setState("loading");
-    setError("");
-    try {
-      await adminFetch<{ ok: boolean }>("/api/admin/wipe", {
-        method: "POST",
-        body: JSON.stringify({ confirm: "DELETE" }),
-      });
-      setState("done");
-      // clear local admin token too — fresh start
-      localStorage.removeItem(TOKEN_KEY);
-      setTimeout(() => router.push("/"), 3000);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Wipe failed");
-      setState("idle");
-    }
-  }
-
-  if (state === "done") {
-    return (
-      <div className="rounded-lg border border-red-900/40 bg-red-950/20 p-6 text-center">
-        <p className="text-sm font-medium text-red-400">All data wiped.</p>
-        <p className="mt-1 text-xs text-zinc-500">Redirecting to home in 3 seconds…</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="rounded-lg border border-red-900/50 bg-red-950/10 p-5 space-y-4">
-      <div>
-        <p className="text-sm font-medium text-red-400">Full wipe — no recovery</p>
-        <p className="mt-1 text-xs text-zinc-500 leading-relaxed">
-          Permanently deletes all stories, items, watchlists, settings, webhooks, cached enrichments,
-          and collected intelligence. The database is vacuumed after deletion. There is no undo.
-        </p>
-      </div>
-
-      <div className="space-y-2">
-        <label className="text-xs text-zinc-500">
-          Type <span className="font-mono text-red-400">DELETE</span> to unlock
-        </label>
-        <input
-          type="text"
-          value={confirm}
-          onChange={(e) => setConfirm(e.target.value)}
-          placeholder="DELETE"
-          autoComplete="off"
-          className="block w-full max-w-xs rounded bg-zinc-900 border border-zinc-700 px-3 py-1.5 font-mono text-sm text-zinc-200 outline-none focus:border-red-700 focus:ring-1 focus:ring-red-700/50"
-        />
-      </div>
-
-      <button
-        onClick={() => void wipe()}
-        disabled={!ready || state === "loading"}
-        className="rounded bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-600 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-      >
-        {state === "loading" ? "Wiping…" : "Wipe everything"}
-      </button>
-
-      {error && <p className="text-xs text-red-400">{error}</p>}
-    </div>
-  );
-}
-
-// ── Main Page ─────────────────────────────────────────────────────────────────
-
-export default function AdminPage() {
-  const [authenticated, setAuthenticated] = useState(false);
-  const [checked, setChecked] = useState(false);
-
-  const verifyToken = useCallback(async (token: string) => {
-    if (!token) {
-      setChecked(true);
-      return;
-    }
-    try {
-      await fetch("/api/admin/status", {
-        headers: { "x-admin-token": token },
-      }).then((r) => {
-        if (!r.ok) throw new Error("invalid");
-      });
-      setAuthenticated(true);
-    } catch {
-      localStorage.removeItem(TOKEN_KEY);
-    } finally {
-      setChecked(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    void verifyToken(getToken());
-  }, [verifyToken]);
-
-  function logout() {
-    localStorage.removeItem(TOKEN_KEY);
-    setAuthenticated(false);
-  }
-
-  if (!checked) return null;
-
-  if (!authenticated) {
-    return (
-      <LoginForm
-        onLogin={() => setAuthenticated(true)}
-      />
-    );
-  }
-
-  return (
-    <div className="space-y-10">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">Admin</h1>
-        <button
-          onClick={logout}
-          className="text-xs text-zinc-500 hover:text-zinc-300"
-        >
-          Logout
-        </button>
-      </div>
-
-      <section>
-        <SectionHeading>System Health</SectionHeading>
-        <HealthSection />
-      </section>
-
-      <section>
-        <SectionHeading>Slack Webhooks</SectionHeading>
-        <WebhooksSection />
-      </section>
-
-      <section>
-        <SectionHeading>API Keys</SectionHeading>
-        <ApiKeysSection />
-      </section>
-
-      <section>
-        <SectionHeading>Operations</SectionHeading>
-        <OperationsSection />
-      </section>
-
-      <section>
-        <div className="mb-3 flex items-center gap-3">
-          <span className="text-sm font-semibold text-red-500 uppercase tracking-wide">Danger Zone</span>
-          <div className="flex-1 border-t border-red-900/40" />
         </div>
-        <WipeSection />
-      </section>
-    </div>
+      </div>
+      </div>
+    </>
   );
 }

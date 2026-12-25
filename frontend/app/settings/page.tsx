@@ -1,13 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
-
-import type { AppSettings, SourceHealth } from "@/lib/types";
+import type { AppSettings } from "@/lib/types";
 import { api } from "@/lib/api";
 
 const CONFIDENCE_OPTIONS = ["unconfirmed", "multiple", "widely_reported"];
 const INTENT_OPTIONS = ["breaking", "analysis", "rumor", "noise"];
-
-const STREAM_SOURCES = new Set(["bluesky"]);
 
 const PROVIDER_DEFAULTS: Record<string, string> = {
   gemini: "gemini-2.0-flash",
@@ -19,46 +16,71 @@ type SaveState = "idle" | "saving" | "saved" | "error";
 
 function SaveStatus({ status }: { status: SaveState }) {
   if (status === "idle") return null;
-  if (status === "saving") return <span className="text-xs text-zinc-500">Saving…</span>;
-  if (status === "saved") return <span className="text-xs text-green-500">Saved</span>;
-  return <span className="text-xs text-red-400">Error saving</span>;
+  const color = status === "saving" ? "var(--ink-muted)" : status === "saved" ? "#7fa3a8" : "var(--danger-text)";
+  const text = status === "saving" ? "Saving…" : status === "saved" ? "Saved" : "Error saving";
+  return <span style={{ fontSize: 12, color }}>{text}</span>;
 }
 
-interface RssFeed {
-  name: string;
-  url: string;
+interface RssFeed { name: string; url: string }
+
+const plane: React.CSSProperties = {
+  background: "var(--plane)",
+  borderRadius: "var(--r-plane)",
+  boxShadow: "0 1px 2px #00000066, 0 10px 30px -12px #00000080",
+};
+
+function PlaneSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div style={{ ...plane, padding: 20, marginBottom: 20 }}>
+      <h2 style={{ fontSize: 13, fontWeight: 600, color: "var(--ink-muted)", textTransform: "uppercase" as const, letterSpacing: "0.08em", margin: "0 0 16px" }}>
+        {title}
+      </h2>
+      {children}
+    </div>
+  );
+}
+
+function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>{label}</label>
+      {children}
+    </div>
+  );
 }
 
 export default function SettingsPage() {
-  const [sources, setSources] = useState<SourceHealth[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [sourceStatus, setSourceStatus] = useState<Record<string, SaveState>>({});
-  const [pruneStatus, setPruneStatus] = useState<SaveState>("idle");
-  const [pruneDays, setPruneDays] = useState<number>(14);
-  const [aiMode, setAiMode] = useState<string>("standard");
-  const [aiProvider, setAiProvider] = useState<string>("gemini");
-  const [aiModel, setAiModel] = useState<string>(PROVIDER_DEFAULTS.gemini);
+  const [aiMode, setAiMode] = useState("standard");
+  const [aiProvider, setAiProvider] = useState("gemini");
+  const [aiModel, setAiModel] = useState(PROVIDER_DEFAULTS.gemini);
   const [aiStatus, setAiStatus] = useState<SaveState>("idle");
-  const [slackConfigured, setSlackConfigured] = useState<boolean>(false);
-  const [slackConfidence, setSlackConfidence] = useState<string>("widely_reported");
-  const [slackIntent, setSlackIntent] = useState<string>("breaking");
-  const [digestTime, setDigestTime] = useState<string>("");
-  // Embedding
-  const [embedProvider, setEmbedProvider] = useState<string>("none");
-  const [embedModel, setEmbedModel] = useState<string>("nomic-embed-text");
-  const [ollamaBaseUrl, setOllamaBaseUrl] = useState<string>("http://localhost:11434");
+
+  const [embedProvider, setEmbedProvider] = useState("none");
+  const [embedModel, setEmbedModel] = useState("nomic-embed-text");
+  const [ollamaBaseUrl, setOllamaBaseUrl] = useState("http://localhost:11434");
   const [embedStatus, setEmbedStatus] = useState<SaveState>("idle");
   const [embedHealth, setEmbedHealth] = useState<{ ollama_healthy: boolean; ollama_detail: string; embedded_count: number; total_stories: number; coverage_pct: number } | null>(null);
+
+  const [slackConfigured, setSlackConfigured] = useState(false);
+  const [slackConfidence, setSlackConfidence] = useState("widely_reported");
+  const [slackIntent, setSlackIntent] = useState("breaking");
+  const [digestTime, setDigestTime] = useState("");
+  const [slackSaveStatus, setSlackSaveStatus] = useState<SaveState>("idle");
+
   const [rssFeeds, setRssFeeds] = useState<RssFeed[]>([]);
   const [rssSaveStatus, setRssSaveStatus] = useState<SaveState>("idle");
   const [newFeedName, setNewFeedName] = useState("");
   const [newFeedUrl, setNewFeedUrl] = useState("");
-  const [slackSaveStatus, setSlackSaveStatus] = useState<SaveState>("idle");
-  const [slackTestStatus, setSlackTestStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
-  const [slackTestMsg, setSlackTestMsg] = useState<string | null>(null);
+  const [showAllRss, setShowAllRss] = useState(false);
+
+  const [pruneDays, setPruneDays] = useState(14);
+  const [pruneStatus, setPruneStatus] = useState<SaveState>("idle");
+
+  const [aiTestStatus, setAiTestStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [aiTestResponse, setAiTestResponse] = useState<string | null>(null);
 
   useEffect(() => {
-    api.sources.list().then(setSources);
     api.settings.get().then((s) => {
       setSettings(s);
       setPruneDays(s.prune_days);
@@ -68,92 +90,23 @@ export default function SettingsPage() {
       setSlackConfidence(s.webhook_threshold_confidence ?? "widely_reported");
       setSlackIntent(s.webhook_threshold_intent ?? "breaking");
       setDigestTime(s.digest_slack_time ?? "");
-      setEmbedProvider((s as AppSettings & { embedding_provider?: string }).embedding_provider ?? "none");
-      setEmbedModel((s as AppSettings & { embedding_model?: string }).embedding_model ?? "nomic-embed-text");
-      setOllamaBaseUrl((s as AppSettings & { ollama_base_url?: string }).ollama_base_url ?? "http://localhost:11434");
+      const extra = s as AppSettings & { embedding_provider?: string; embedding_model?: string; ollama_base_url?: string };
+      setEmbedProvider(extra.embedding_provider ?? "none");
+      setEmbedModel(extra.embedding_model ?? "nomic-embed-text");
+      setOllamaBaseUrl(extra.ollama_base_url ?? "http://localhost:11434");
       const rssSource = s.sources["rss_news"] as { feeds?: RssFeed[] } | undefined;
       setRssFeeds(rssSource?.feeds ?? []);
     });
     fetch("/api/settings/ai-status")
       .then((r) => r.json())
-      .then((d: { slack_webhook_configured?: boolean }) => {
-        setSlackConfigured(d.slack_webhook_configured ?? false);
-      })
-      .catch(() => undefined);
-    fetch("/api/chat/status")
-      .then(r => r.json())
-      .then(setEmbedHealth)
-      .catch(() => undefined);
+      .then((d: { slack_webhook_configured?: boolean }) => { setSlackConfigured(d.slack_webhook_configured ?? false); })
+      .catch(() => {});
+    fetch("/api/chat/status").then(r => r.json()).then(setEmbedHealth).catch(() => {});
   }, []);
 
   function handleProviderChange(provider: string) {
     setAiProvider(provider);
     setAiModel(PROVIDER_DEFAULTS[provider] ?? "");
-  }
-
-  async function saveRssFeeds(feeds: RssFeed[]) {
-    setRssSaveStatus("saving");
-    try {
-      await api.sources.update("rss_news", { feeds });
-      setRssFeeds(feeds);
-      setRssSaveStatus("saved");
-      setTimeout(() => setRssSaveStatus("idle"), 2000);
-    } catch {
-      setRssSaveStatus("error");
-    }
-  }
-
-  function addFeed() {
-    const name = newFeedName.trim();
-    const url = newFeedUrl.trim();
-    if (!name || !url.startsWith("http")) return;
-    const updated = [...rssFeeds, { name, url }];
-    setNewFeedName("");
-    setNewFeedUrl("");
-    void saveRssFeeds(updated);
-  }
-
-  function removeFeed(index: number) {
-    void saveRssFeeds(rssFeeds.filter((_, i) => i !== index));
-  }
-
-  async function toggleSource(id: string, enabled: boolean) {
-    setSourceStatus((p) => ({ ...p, [id]: "saving" }));
-    try {
-      await api.sources.update(id, { enabled });
-      setSources((prev) => prev.map((s) => s.source_id === id ? { ...s, enabled } : s));
-      setSourceStatus((p) => ({ ...p, [id]: "saved" }));
-      setTimeout(() => setSourceStatus((p) => ({ ...p, [id]: "idle" })), 2000);
-    } catch {
-      setSourceStatus((p) => ({ ...p, [id]: "error" }));
-    }
-  }
-
-  async function updatePollInterval(id: string, poll_interval: number) {
-    if (poll_interval < 60) return;
-    setSourceStatus((p) => ({ ...p, [id]: "saving" }));
-    try {
-      await api.sources.update(id, { poll_interval });
-      setSources((prev) => prev.map((s) => s.source_id === id ? { ...s, poll_interval } : s));
-      setSourceStatus((p) => ({ ...p, [id]: "saved" }));
-      setTimeout(() => setSourceStatus((p) => ({ ...p, [id]: "idle" })), 2000);
-    } catch {
-      setSourceStatus((p) => ({ ...p, [id]: "error" }));
-    }
-  }
-
-  async function savePruneDays() {
-    if (!settings) return;
-    setPruneStatus("saving");
-    try {
-      const updated = { ...settings, prune_days: pruneDays };
-      await api.settings.update(updated);
-      setSettings(updated);
-      setPruneStatus("saved");
-      setTimeout(() => setPruneStatus("idle"), 2000);
-    } catch {
-      setPruneStatus("error");
-    }
   }
 
   async function saveAiSettings() {
@@ -165,9 +118,7 @@ export default function SettingsPage() {
       setSettings(updated);
       setAiStatus("saved");
       setTimeout(() => setAiStatus("idle"), 2000);
-    } catch {
-      setAiStatus("error");
-    }
+    } catch { setAiStatus("error"); }
   }
 
   async function saveEmbeddingSettings() {
@@ -179,576 +130,290 @@ export default function SettingsPage() {
       setSettings(updated as AppSettings);
       setEmbedStatus("saved");
       setTimeout(() => setEmbedStatus("idle"), 2000);
-      // Refresh health after save
-      fetch("/api/chat/status").then(r => r.json()).then(setEmbedHealth).catch(() => undefined);
-    } catch {
-      setEmbedStatus("error");
-    }
+      fetch("/api/chat/status").then(r => r.json()).then(setEmbedHealth).catch(() => {});
+    } catch { setEmbedStatus("error"); }
   }
 
   async function saveSlackSettings() {
     if (!settings) return;
     setSlackSaveStatus("saving");
     try {
-      const updated = {
-        ...settings,
-        webhook_threshold_confidence: slackConfidence,
-        webhook_threshold_intent: slackIntent,
-        digest_slack_time: digestTime,
-      };
+      const updated = { ...settings, webhook_threshold_confidence: slackConfidence, webhook_threshold_intent: slackIntent, digest_slack_time: digestTime };
       await api.settings.update(updated);
       setSettings(updated);
       setSlackSaveStatus("saved");
       setTimeout(() => setSlackSaveStatus("idle"), 2000);
-    } catch {
-      setSlackSaveStatus("error");
-    }
+    } catch { setSlackSaveStatus("error"); }
   }
 
-  async function testSlackWebhook() {
-    setSlackTestStatus("loading");
-    setSlackTestMsg(null);
+  async function saveRssFeeds(feeds: RssFeed[]) {
+    setRssSaveStatus("saving");
     try {
-      await api.webhooks.test();
-      setSlackTestMsg("Test message sent successfully.");
-      setSlackTestStatus("done");
-    } catch (err) {
-      setSlackTestMsg(String(err));
-      setSlackTestStatus("error");
-    }
+      await api.sources.update("rss_news", { feeds });
+      setRssFeeds(feeds);
+      setRssSaveStatus("saved");
+      setTimeout(() => setRssSaveStatus("idle"), 2000);
+    } catch { setRssSaveStatus("error"); }
   }
 
-  const edgarSource = sources.find((s) => s.source_id === "sec_edgar");
+  function addFeed() {
+    const name = newFeedName.trim();
+    const url = newFeedUrl.trim();
+    if (!name || !url.startsWith("http")) return;
+    void saveRssFeeds([...rssFeeds, { name, url }]);
+    setNewFeedName("");
+    setNewFeedUrl("");
+  }
+
+  async function savePruneDays() {
+    if (!settings) return;
+    setPruneStatus("saving");
+    try {
+      const updated = { ...settings, prune_days: pruneDays };
+      await api.settings.update(updated);
+      setSettings(updated);
+      setPruneStatus("saved");
+      setTimeout(() => setPruneStatus("idle"), 2000);
+    } catch { setPruneStatus("error"); }
+  }
+
+  async function runAiTest() {
+    setAiTestStatus("loading");
+    setAiTestResponse(null);
+    try {
+      const res = await fetch("/api/ai/test", { method: "POST" });
+      const data = await res.json() as { response?: string; detail?: string };
+      if (!res.ok) { setAiTestResponse(data.detail ?? "Unknown error"); setAiTestStatus("error"); }
+      else { setAiTestResponse(data.response ?? ""); setAiTestStatus("done"); }
+    } catch (err) { setAiTestResponse(String(err)); setAiTestStatus("error"); }
+  }
+
+  const displayedRss = showAllRss ? rssFeeds : rssFeeds.slice(0, 5);
+  const grid2: React.CSSProperties = { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 };
 
   return (
-    <div className="space-y-10">
-      <h1 className="text-lg font-semibold">Settings</h1>
-
-      {/* ── Sources ──────────────────────────────────────────────────────── */}
-      <section>
-        <h2 className="mb-3 text-sm font-medium text-zinc-400 uppercase tracking-wider">
-          Sources
-        </h2>
-        <div className="space-y-2">
-          {sources.map((s) => {
-            const isStream = STREAM_SOURCES.has(s.source_id);
-            const mins = s.poll_interval ? Math.round(s.poll_interval / 60) : null;
-
-            return (
-              <div key={s.source_id} className="flex items-center gap-4 rounded-lg bg-zinc-900 px-4 py-3">
-                <span className="w-32 text-sm text-zinc-200">{s.source_name}</span>
-
-                <button
-                  onClick={() => void toggleSource(s.source_id, !s.enabled)}
-                  className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full transition-colors ${
-                    s.enabled ? "bg-green-600" : "bg-zinc-700"
-                  }`}
-                  title={s.enabled ? "Enabled — click to disable" : "Disabled — click to enable"}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform ${
-                      s.enabled ? "translate-x-4" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
-
-                <span className="ml-2 w-24 text-xs text-zinc-500">
-                  {isStream ? (
-                    "Stream"
-                  ) : (
-                    <span className="flex items-center gap-1">
-                      Every{" "}
-                      <input
-                        type="number"
-                        min={1}
-                        defaultValue={mins ?? 5}
-                        onBlur={(e) =>
-                          void updatePollInterval(s.source_id, Number(e.target.value) * 60)
-                        }
-                        className="w-10 rounded bg-zinc-800 px-1 py-0.5 text-center text-xs text-zinc-300 outline-none focus:ring-1 focus:ring-zinc-600"
-                      />{" "}
-                      min
-                    </span>
-                  )}
-                </span>
-
-                {s.source_id === "sec_edgar" && !s.enabled && !edgarSource?.last_success_at && (
-                  <span className="text-xs text-zinc-600">
-                    Set CONTACT_EMAIL in backend/.env to activate
-                  </span>
-                )}
-
-                <span className="ml-auto">
-                  <SaveStatus status={sourceStatus[s.source_id] ?? "idle"} />
-                </span>
+    <>
+      <div className="bar">
+        <h1 style={{ fontSize: 13, fontWeight: 500, margin: 0 }}>Settings</h1>
+      </div>
+      <div className="scroll" style={{ flex: 1, padding: "16px" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
+        {/* Left column */}
+        <div style={{ flex: "1 1 520px", minWidth: 0 }}>
+          <PlaneSection title="AI Provider">
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ display: "block", fontSize: 13, color: "var(--ink-muted)", marginBottom: 6 }}>Mode</label>
+              <div style={{ display: "inline-flex", padding: 4, borderRadius: "var(--r-pill)", background: "var(--plane-raised)" }}>
+                {["standard", "ai"].map((m) => (
+                  <button key={m} type="button" onClick={() => setAiMode(m)} style={{
+                    height: 32, padding: "0 16px", border: 0, borderRadius: "var(--r-pill)",
+                    background: aiMode === m ? "var(--glass-selected)" : "transparent",
+                    color: "var(--ink)", fontWeight: 500, fontSize: 14, cursor: "pointer",
+                  }}>
+                    {m === "standard" ? "Standard" : "AI"}
+                  </button>
+                ))}
               </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* ── RSS Feeds ────────────────────────────────────────────────────── */}
-      <section>
-        <div className="mb-3 flex items-center gap-3">
-          <h2 className="text-sm font-medium text-zinc-400 uppercase tracking-wider">RSS Feeds</h2>
-          <span className="text-xs text-zinc-600">{rssFeeds.length} configured</span>
-          <SaveStatus status={rssSaveStatus} />
-        </div>
-
-        {/* Add new feed */}
-        <div className="mb-3 flex gap-2">
-          <input
-            type="text"
-            placeholder="Name (e.g. Reuters)"
-            value={newFeedName}
-            onChange={(e) => setNewFeedName(e.target.value)}
-            className="w-40 rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-          />
-          <input
-            type="url"
-            placeholder="https://example.com/rss.xml"
-            value={newFeedUrl}
-            onChange={(e) => setNewFeedUrl(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && addFeed()}
-            className="flex-1 rounded bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-          />
-          <button
-            onClick={addFeed}
-            disabled={!newFeedName.trim() || !newFeedUrl.startsWith("http")}
-            className="rounded bg-zinc-700 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-600 disabled:opacity-40"
-          >
-            Add
-          </button>
-        </div>
-
-        {/* Feed list */}
-        <div className="max-h-96 overflow-y-auto rounded-lg border border-zinc-800 divide-y divide-zinc-800">
-          {rssFeeds.length === 0 && (
-            <p className="px-4 py-4 text-xs text-zinc-600">No feeds configured.</p>
-          )}
-          {rssFeeds.map((feed, i) => (
-            <div key={i} className="flex items-center gap-3 px-3 py-2 hover:bg-zinc-900/60">
-              <span className="w-44 shrink-0 text-xs font-medium text-zinc-300 truncate" title={feed.name}>
-                {feed.name}
-              </span>
-              <span className="flex-1 truncate text-xs text-zinc-500" title={feed.url}>
-                {feed.url}
-              </span>
-              <button
-                onClick={() => removeFeed(i)}
-                className="shrink-0 text-xs text-zinc-700 hover:text-red-400 transition-colors"
-                title="Remove feed"
-              >
-                ✕
-              </button>
             </div>
-          ))}
-        </div>
-      </section>
-
-      {/* ── Data retention ───────────────────────────────────────────────── */}
-      <section>
-        <h2 className="mb-3 text-sm font-medium text-zinc-400 uppercase tracking-wider">
-          Data retention
-        </h2>
-        <div className="rounded-lg bg-zinc-900 px-4 py-4">
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-zinc-300">Keep stories for</span>
-            <input
-              type="number"
-              min={0}
-              max={3650}
-              value={pruneDays}
-              onChange={(e) => setPruneDays(Number(e.target.value))}
-              className="w-16 rounded bg-zinc-800 px-2 py-1 text-center text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
-            />
-            <span className="text-sm text-zinc-300">days</span>
-            <button
-              onClick={() => void savePruneDays()}
-              className="rounded bg-zinc-700 px-3 py-1 text-xs text-zinc-300 hover:bg-zinc-600"
-            >
-              Save
-            </button>
-            <SaveStatus status={pruneStatus} />
-          </div>
-          <p className="mt-2 text-xs text-zinc-600">
-            {pruneDays === 0
-              ? "Stories are kept forever — pruning disabled. Recommended for OSINT use."
-              : `Stories older than ${settings?.prune_days ?? "—"} days are removed nightly.`}
-          </p>
-          {pruneDays > 0 && pruneDays < 30 && (
-            <p className="mt-1 text-xs text-amber-500">
-              Short retention limits intel value — consider 90+ days or disabling pruning (set to 0) for OSINT use.
+            <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "0 0 16px" }}>
+              Add your API key to{" "}
+              <code style={{ background: "var(--plane-raised)", padding: "1px 6px", borderRadius: 4 }}>backend/.env</code>
             </p>
-          )}
-        </div>
-      </section>
-
-      {/* ── AI Provider ──────────────────────────────────────────────────── */}
-      <section>
-        <h2 className="mb-3 text-sm font-medium text-zinc-400 uppercase tracking-wider">
-          AI Provider
-        </h2>
-        <div className="rounded-lg bg-zinc-900 px-4 py-4 space-y-4">
-          {/* Mode toggle */}
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-zinc-400">Mode</span>
-            <div className="flex rounded-md overflow-hidden border border-zinc-700">
-              {["standard", "ai"].map((m) => (
-                <button
-                  key={m}
-                  onClick={() => setAiMode(m)}
-                  className={`px-4 py-1.5 text-sm font-medium transition-colors ${
-                    aiMode === m
-                      ? "bg-zinc-600 text-zinc-100"
-                      : "bg-zinc-800 text-zinc-500 hover:text-zinc-300"
-                  }`}
-                >
-                  {m === "standard" ? "Standard" : "AI"}
-                </button>
-              ))}
+            <div style={{ ...grid2, marginBottom: 12, opacity: aiMode === "standard" ? 0.4 : 1, pointerEvents: aiMode === "standard" ? "none" : undefined }}>
+              <FieldRow label="Provider">
+                <select value={aiProvider} onChange={(e) => handleProviderChange(e.target.value)} className="field">
+                  <option value="gemini">Gemini</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="openai">OpenAI</option>
+                </select>
+              </FieldRow>
+              <FieldRow label="Model">
+                <input type="text" value={aiModel} onChange={(e) => setAiModel(e.target.value)}
+                  placeholder={PROVIDER_DEFAULTS[aiProvider] ?? "model-id"} className="field" />
+              </FieldRow>
             </div>
-            {aiMode === "ai" && (
-              <span className="text-xs text-zinc-500">
-                Stories are classified after {settings?.ai_min_sources ?? 2}+ sources
-              </span>
-            )}
-          </div>
-
-          <p className="text-xs text-zinc-500">
-            Add your API key to{" "}
-            <code className="rounded bg-zinc-800 px-1 text-zinc-400">backend/.env</code>{" "}
-            then select a provider and model below.
-          </p>
-
-          <div className={`flex flex-wrap items-end gap-4 transition-opacity ${aiMode === "standard" ? "opacity-40 pointer-events-none" : ""}`}>
-            {/* Provider */}
-            <div className="space-y-1">
-              <label className="block text-xs text-zinc-400">Provider</label>
-              <select
-                value={aiProvider}
-                onChange={(e) => handleProviderChange(e.target.value)}
-                className="rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
-              >
-                <option value="gemini">Gemini</option>
-                <option value="anthropic">Anthropic</option>
-                <option value="openai">OpenAI</option>
-              </select>
-            </div>
-
-            {/* Model */}
-            <div className="space-y-1 flex-1 min-w-48">
-              <label className="block text-xs text-zinc-400">Model</label>
-              <input
-                type="text"
-                value={aiModel}
-                onChange={(e) => setAiModel(e.target.value)}
-                placeholder={PROVIDER_DEFAULTS[aiProvider] ?? "model-id"}
-                className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600"
-              />
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => void saveAiSettings()}
-                disabled={aiStatus === "saving"}
-                className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-              >
-                Save
-              </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button onClick={() => void saveAiSettings()} disabled={aiStatus === "saving"} className="btn-accent" style={{ height: 32, padding: "0 16px", fontSize: 13 }}>Save</button>
               <SaveStatus status={aiStatus} />
             </div>
-          </div>
-
-          {/* Hint per provider */}
-          {aiProvider === "anthropic" && (
-            <p className="text-xs text-yellow-600">
-              Anthropic integration is a stub — add the anthropic SDK to activate.
-            </p>
-          )}
-          {aiProvider === "openai" && (
-            <p className="text-xs text-yellow-600">
-              OpenAI integration is a stub — add the openai SDK to activate.
-            </p>
-          )}
-          {aiProvider === "gemini" && (
-            <p className="text-xs text-zinc-600">
-              Set <code className="text-zinc-500">GEMINI_API_KEY</code> in backend/.env.
-            </p>
-          )}
-        </div>
-      </section>
-
-      {/* ── AI Connection Test ───────────────────────────────────────────── */}
-      <section>
-        <h2 className="mb-3 text-sm font-medium text-zinc-400 uppercase tracking-wider">
-          AI Connection Test
-        </h2>
-        <AITestPanel settings={settings} />
-      </section>
-
-      {/* ── Embedding / Semantic Search ─────────────────────────────────── */}
-      <section>
-        <h2 className="mb-1 text-sm font-medium text-zinc-400 uppercase tracking-wider">
-          Embedding (Semantic Search + Chat)
-        </h2>
-        <p className="mb-3 text-xs text-zinc-600">
-          Embeds stories as vectors for semantic retrieval in the Chat page. Ollama runs locally (free, recommended). API providers use your existing keys.
-        </p>
-        <div className="rounded-lg bg-zinc-900 px-4 py-4 space-y-4">
-          {/* Health status */}
-          {embedHealth && embedProvider !== "none" && (
-            <div className={`flex items-center gap-2 text-xs rounded px-3 py-2 ${
-              embedHealth.ollama_healthy
-                ? "bg-green-950/40 text-green-400"
-                : "bg-red-950/40 text-red-400"
-            }`}>
-              <span className={`h-1.5 w-1.5 rounded-full ${embedHealth.ollama_healthy ? "bg-green-400" : "bg-red-400"}`} />
-              {embedHealth.ollama_healthy
-                ? `Connected · ${embedHealth.embedded_count}/${embedHealth.total_stories} stories embedded (${embedHealth.coverage_pct}%)`
-                : embedHealth.ollama_detail}
+            {aiProvider === "anthropic" && <p style={{ fontSize: 12, color: "var(--danger-text)", marginTop: 8 }}>Anthropic integration is a stub — add the anthropic SDK to activate.</p>}
+            {aiProvider === "openai" && <p style={{ fontSize: 12, color: "var(--danger-text)", marginTop: 8 }}>OpenAI integration is a stub — add the openai SDK to activate.</p>}
+            <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--line)" }}>
+              <button onClick={() => void runAiTest()} disabled={aiTestStatus === "loading"}
+                className="btn-ghost" style={{ height: 32, padding: "0 14px", fontSize: 13 }}>
+                {aiTestStatus === "loading" ? "Asking…" : "Test AI connection"}
+              </button>
+              {aiTestResponse && (
+                <div style={{
+                  marginTop: 10, padding: "10px 12px", borderRadius: "var(--r-plane)", fontSize: 13,
+                  background: aiTestStatus === "error" ? "rgba(201,52,67,0.1)" : "var(--plane-raised)",
+                  color: aiTestStatus === "error" ? "var(--danger-text)" : "var(--ink)", whiteSpace: "pre-wrap",
+                }}>{aiTestResponse}</div>
+              )}
             </div>
-          )}
+          </PlaneSection>
 
-          <div className="flex flex-wrap items-end gap-4">
-            {/* Provider */}
-            <div className="space-y-1">
-              <label className="block text-xs text-zinc-400">Provider</label>
-              <select
-                value={embedProvider}
-                onChange={e => {
+          <PlaneSection title="Embeddings (Semantic Search + Chat)">
+            {embedHealth && embedProvider !== "none" && (
+              <div style={{
+                marginBottom: 12, padding: "8px 12px", borderRadius: "var(--r-plane)", fontSize: 13,
+                background: embedHealth.ollama_healthy ? "rgba(127,163,168,0.1)" : "rgba(201,52,67,0.1)",
+                color: embedHealth.ollama_healthy ? "#7fa3a8" : "var(--danger-text)",
+              }}>
+                {embedHealth.ollama_healthy
+                  ? `Connected · ${embedHealth.embedded_count}/${embedHealth.total_stories} stories embedded (${embedHealth.coverage_pct}%)`
+                  : embedHealth.ollama_detail}
+              </div>
+            )}
+            <div style={{ ...grid2, marginBottom: 12 }}>
+              <FieldRow label="Provider">
+                <select value={embedProvider} onChange={(e) => {
                   setEmbedProvider(e.target.value);
                   if (e.target.value === "ollama") setEmbedModel("nomic-embed-text");
                   else if (e.target.value === "gemini") setEmbedModel("text-embedding-004");
                   else if (e.target.value === "openai") setEmbedModel("text-embedding-3-small");
-                }}
-                className="rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
-              >
-                <option value="none">Disabled</option>
-                <option value="ollama">Ollama (local)</option>
-                <option value="gemini">Gemini API</option>
-                <option value="openai">OpenAI API</option>
-              </select>
+                }} className="field">
+                  <option value="none">Disabled</option>
+                  <option value="ollama">Ollama (local)</option>
+                  <option value="gemini">Gemini API</option>
+                  <option value="openai">OpenAI API</option>
+                </select>
+              </FieldRow>
+              <FieldRow label="Model">
+                <input type="text" value={embedModel} onChange={(e) => setEmbedModel(e.target.value)}
+                  disabled={embedProvider === "none"} className="field"
+                  style={{ opacity: embedProvider === "none" ? 0.4 : 1 }} />
+              </FieldRow>
             </div>
-
-            {/* Model */}
-            <div className="space-y-1 flex-1 min-w-48">
-              <label className="block text-xs text-zinc-400">Model</label>
-              <input
-                type="text"
-                value={embedModel}
-                onChange={e => setEmbedModel(e.target.value)}
-                disabled={embedProvider === "none"}
-                className="w-full rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:ring-1 focus:ring-zinc-600 disabled:opacity-40"
-              />
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => void saveEmbeddingSettings()}
-                disabled={embedStatus === "saving"}
-                className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-              >
-                Save
-              </button>
-              <SaveStatus status={embedStatus} />
-            </div>
-          </div>
-
-          {/* Ollama URL */}
-          {embedProvider === "ollama" && (
-            <div className="space-y-1">
-              <label className="block text-xs text-zinc-400">Ollama base URL</label>
-              <input
-                type="text"
-                value={ollamaBaseUrl}
-                onChange={e => setOllamaBaseUrl(e.target.value)}
-                className="w-full max-w-sm rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
-              />
-              <p className="text-xs text-zinc-600">
-                Default is <code className="text-zinc-500">http://localhost:11434</code>.
-                Run <code className="text-zinc-500">ollama pull nomic-embed-text</code> to get the model.
-              </p>
-            </div>
-          )}
-
-          {embedProvider === "gemini" && (
-            <p className="text-xs text-zinc-600">Uses <code className="text-zinc-500">GEMINI_API_KEY</code> from backend/.env. ~$0.00002 per story.</p>
-          )}
-          {embedProvider === "openai" && (
-            <p className="text-xs text-zinc-600">Uses <code className="text-zinc-500">OPENAI_API_KEY</code> from backend/.env.</p>
-          )}
-
-          {/* Backfill */}
-          {embedProvider !== "none" && embedHealth && embedHealth.total_stories > 0 && embedHealth.coverage_pct < 100 && (
-            <div className="border-t border-zinc-800 pt-3 flex items-center gap-3">
-              <span className="text-xs text-zinc-500">
-                {embedHealth.embedded_count}/{embedHealth.total_stories} stories embedded
-              </span>
-              <button
-                onClick={async () => {
+            {embedProvider === "ollama" && (
+              <div style={{ marginBottom: 12 }}>
+                <FieldRow label="Ollama base URL">
+                  <input type="text" value={ollamaBaseUrl} onChange={(e) => setOllamaBaseUrl(e.target.value)} className="field" />
+                </FieldRow>
+                <p style={{ fontSize: 12, color: "var(--ink-muted)", marginTop: 6 }}>
+                  Run <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>ollama pull nomic-embed-text</code> to get the model.
+                </p>
+              </div>
+            )}
+            {embedProvider !== "none" && embedHealth && embedHealth.total_stories > 0 && embedHealth.coverage_pct < 100 && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
+                <span style={{ fontSize: 13, color: "var(--ink-muted)" }}>{embedHealth.embedded_count}/{embedHealth.total_stories} stories embedded</span>
+                <button onClick={async () => {
                   const r = await fetch("/api/chat/backfill", { method: "POST" });
                   const d = await r.json() as { message?: string };
                   alert(d.message ?? "Backfill queued.");
-                  setTimeout(() => fetch("/api/chat/status").then(r => r.json()).then(setEmbedHealth).catch(() => undefined), 3000);
-                }}
-                className="rounded bg-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-600"
-              >
-                Backfill missing →
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* ── Slack Alerts ────────────────────────────────────────────────── */}
-      <section>
-        <h2 className="mb-3 text-sm font-medium text-zinc-400 uppercase tracking-wider">
-          Slack Alerts
-        </h2>
-        <div className="rounded-lg bg-zinc-900 px-4 py-4 space-y-4">
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-zinc-400">Webhook:</span>
-            {slackConfigured ? (
-              <span className="text-green-500 font-medium">Configured</span>
-            ) : (
-              <span className="text-zinc-600">
-                Not configured — set <code className="rounded bg-zinc-800 px-1 text-zinc-400">SLACK_WEBHOOK_URL</code> in backend/.env
-              </span>
+                }} className="btn-ghost" style={{ height: 32, padding: "0 14px", fontSize: 13 }}>
+                  Backfill missing →
+                </button>
+              </div>
             )}
-          </div>
-
-          <div className={`flex flex-wrap items-end gap-4 transition-opacity ${!slackConfigured ? "opacity-40 pointer-events-none" : ""}`}>
-            <div className="space-y-1">
-              <label className="block text-xs text-zinc-400">Fire when confidence ≥</label>
-              <select
-                value={slackConfidence}
-                onChange={(e) => setSlackConfidence(e.target.value)}
-                className="rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
-              >
-                {CONFIDENCE_OPTIONS.map((o) => (
-                  <option key={o} value={o}>{o}</option>
-                ))}
-              </select>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button onClick={() => void saveEmbeddingSettings()} disabled={embedStatus === "saving"} className="btn-accent" style={{ height: 32, padding: "0 16px", fontSize: 13 }}>Save</button>
+              <SaveStatus status={embedStatus} />
             </div>
+          </PlaneSection>
 
-            <div className="space-y-1">
-              <label className="block text-xs text-zinc-400">Fire when intent =</label>
-              <select
-                value={slackIntent}
-                onChange={(e) => setSlackIntent(e.target.value)}
-                className="rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
-              >
-                {INTENT_OPTIONS.map((o) => (
-                  <option key={o} value={o}>{o}</option>
-                ))}
-              </select>
+          <PlaneSection title="Slack Alerts">
+            <div style={{ fontSize: 13, marginBottom: 12 }}>
+              <span style={{ color: "var(--ink-muted)" }}>Webhook: </span>
+              {slackConfigured
+                ? <span style={{ color: "#7fa3a8", fontWeight: 500 }}>Configured</span>
+                : <span style={{ color: "var(--ink-muted)" }}>Set SLACK_WEBHOOK_URL in backend/.env</span>}
             </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => void saveSlackSettings()}
-                disabled={slackSaveStatus === "saving"}
-                className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-              >
-                Save
-              </button>
+            <div style={{ ...grid2, marginBottom: 12, opacity: slackConfigured ? 1 : 0.4, pointerEvents: slackConfigured ? undefined : "none" }}>
+              <FieldRow label="Fire when confidence ≥">
+                <select value={slackConfidence} onChange={(e) => setSlackConfidence(e.target.value)} className="field">
+                  {CONFIDENCE_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </FieldRow>
+              <FieldRow label="Fire when intent =">
+                <select value={slackIntent} onChange={(e) => setSlackIntent(e.target.value)} className="field">
+                  {INTENT_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              </FieldRow>
+              <FieldRow label="Daily digest time (UTC)">
+                <input type="time" value={digestTime} onChange={(e) => setDigestTime(e.target.value)} className="field" />
+              </FieldRow>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <button onClick={() => void saveSlackSettings()} disabled={!slackConfigured || slackSaveStatus === "saving"}
+                className="btn-accent" style={{ height: 32, padding: "0 16px", fontSize: 13 }}>Save</button>
               <SaveStatus status={slackSaveStatus} />
             </div>
-          </div>
+          </PlaneSection>
+        </div>
 
-          <div className={`flex flex-wrap items-end gap-4 transition-opacity ${!slackConfigured ? "opacity-40 pointer-events-none" : ""}`}>
-            <div className="space-y-1">
-              <label className="block text-xs text-zinc-400">Daily digest time (UTC)</label>
-              <input
-                type="time"
-                value={digestTime}
-                onChange={(e) => setDigestTime(e.target.value)}
-                className="rounded bg-zinc-800 px-3 py-2 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-zinc-600"
-              />
-              <p className="text-xs text-zinc-600">Leave empty to disable the daily digest.</p>
-            </div>
-
-<div className="flex items-center gap-3">
-              <button
-                onClick={() => void saveSlackSettings()}
-                disabled={slackSaveStatus === "saving"}
-                className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-              >
-                Save
+        {/* Right column */}
+        <div style={{ flex: "1 1 520px", minWidth: 0 }}>
+          <PlaneSection title="RSS Feeds">
+            <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+              <input type="text" placeholder="Name (e.g. Reuters)" value={newFeedName}
+                onChange={(e) => setNewFeedName(e.target.value)} className="field" style={{ flex: "1 1 140px" }} />
+              <input type="url" placeholder="https://example.com/rss.xml" value={newFeedUrl}
+                onChange={(e) => setNewFeedUrl(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") addFeed(); }}
+                className="field" style={{ flex: "2 1 240px" }} />
+              <button onClick={addFeed} disabled={!newFeedName.trim() || !newFeedUrl.startsWith("http")}
+                className="btn-ghost" style={{ height: 40, whiteSpace: "nowrap", flexShrink: 0 }}>
+                Add
               </button>
-              <SaveStatus status={slackSaveStatus} />
             </div>
-          </div>
+            <SaveStatus status={rssSaveStatus} />
+            {rssFeeds.length === 0 ? (
+              <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "8px 0 0" }}>No feeds configured.</p>
+            ) : (
+              <>
+                <div style={{ borderTop: "1px solid var(--line)", marginTop: 8 }}>
+                  {displayedRss.map((feed, i) => (
+                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
+                      <span style={{ width: 140, flexShrink: 0, fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={feed.name}>{feed.name}</span>
+                      <span style={{ flex: 1, fontSize: 12, color: "var(--ink-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={feed.url}>{feed.url}</span>
+                      <button
+                        onClick={() => void saveRssFeeds(rssFeeds.filter((_, idx) => idx !== i))}
+                        style={{ flexShrink: 0, fontSize: 12, color: "var(--danger-text)", background: "none", border: "none", cursor: "pointer" }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                {rssFeeds.length > 5 && (
+                  <button onClick={() => setShowAllRss(!showAllRss)} style={{ marginTop: 8, fontSize: 13, color: "var(--accent-ink)", background: "none", border: "none", cursor: "pointer" }}>
+                    {showAllRss ? "Show less" : `Show all ${rssFeeds.length}`}
+                  </button>
+                )}
+              </>
+            )}
+          </PlaneSection>
 
-          <div className={`transition-opacity ${!slackConfigured ? "opacity-40 pointer-events-none" : ""}`}>
-            <button
-              onClick={() => void testSlackWebhook()}
-              disabled={slackTestStatus === "loading"}
-              className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-            >
-              {slackTestStatus === "loading" ? "Sending…" : "Send test message"}
-            </button>
-            {slackTestMsg && (
-              <p className={`mt-2 text-xs ${slackTestStatus === "error" ? "text-red-400" : "text-green-500"}`}>
-                {slackTestMsg}
+          <PlaneSection title="Data Retention">
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <span style={{ fontSize: 14 }}>Keep stories for</span>
+              <input type="number" min={0} max={3650} value={pruneDays}
+                onChange={(e) => setPruneDays(Number(e.target.value))}
+                style={{
+                  width: 64, padding: "4px 8px", textAlign: "center",
+                  border: "1px solid var(--border)", borderRadius: "var(--r-field)",
+                  background: "var(--plane-sunk)", color: "var(--ink)", fontSize: 14,
+                }} />
+              <span style={{ fontSize: 14 }}>days</span>
+              <button onClick={() => void savePruneDays()} className="btn-ghost" style={{ height: 32, padding: "0 14px", fontSize: 13 }}>Save</button>
+              <SaveStatus status={pruneStatus} />
+            </div>
+            <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "10px 0 0" }}>
+              {pruneDays === 0
+                ? "Stories are kept forever — pruning disabled. Recommended for OSINT use."
+                : `Stories older than ${pruneDays} days are removed nightly.`}
+            </p>
+            {pruneDays > 0 && pruneDays < 30 && (
+              <p style={{ fontSize: 12, color: "var(--danger-text)", margin: "6px 0 0" }}>
+                Short retention limits intel value — consider 90+ days or disabling (set to 0) for OSINT use.
               </p>
             )}
-          </div>
+          </PlaneSection>
         </div>
-      </section>
-    </div>
-  );
-}
-
-function AITestPanel({ settings }: { settings: AppSettings | null }) {
-  const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
-  const [response, setResponse] = useState<string | null>(null);
-
-  async function runTest() {
-    setStatus("loading");
-    setResponse(null);
-    try {
-      const res = await fetch("/api/ai/test", { method: "POST" });
-      const data = await res.json() as { response?: string; detail?: string };
-      if (!res.ok) {
-        setResponse(data.detail ?? "Unknown error");
-        setStatus("error");
-      } else {
-        setResponse(data.response ?? "");
-        setStatus("done");
-      }
-    } catch (err) {
-      setResponse(String(err));
-      setStatus("error");
-    }
-  }
-
-  return (
-    <div className="rounded-lg bg-zinc-900 px-4 py-4 space-y-3">
-      <p className="text-xs text-zinc-500">
-        Fires a test prompt at your saved provider and model to confirm the key works.
-      </p>
-      <div className="flex items-center gap-4 text-xs text-zinc-500">
-        <span>Provider: <span className="text-zinc-300">{settings?.ai_provider ?? "—"}</span></span>
-        <span>Model: <span className="text-zinc-300">{settings?.ai_model ?? "—"}</span></span>
       </div>
-      <button
-        onClick={() => void runTest()}
-        disabled={status === "loading"}
-        className="rounded bg-zinc-700 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-600 disabled:opacity-50"
-      >
-        {status === "loading" ? "Asking…" : "Ask: what's the weather in San Francisco?"}
-      </button>
-      {response && (
-        <div
-          className={`rounded px-3 py-3 text-sm whitespace-pre-wrap ${
-            status === "error" ? "bg-red-950/60 text-red-400" : "bg-zinc-800 text-zinc-300"
-          }`}
-        >
-          {response}
-        </div>
-      )}
-    </div>
+      </div>
+    </>
   );
 }

@@ -74,6 +74,7 @@ from .models import (
     ChatSource,
     ChatTitleUpdate,
     DemoInjectRequest,
+    DigestListItem,
     DigestResponse,
     DigestTopicResult,
     EmbeddingStatusResponse,
@@ -81,6 +82,7 @@ from .models import (
     SearchSynthesisRequest,
     SearchSynthesisResponse,
     SilenceAlert,
+    SitrepListItem,
     SitrepRequest,
     SitrepResponse,
     SourceUpdate,
@@ -1045,11 +1047,13 @@ async def intel_sitrep(request: Request, body: SitrepRequest) -> SitrepResponse:
     top_entities = sorted(entity_counts, key=lambda k: -entity_counts[k])[:15]
     entities_text = ", ".join(top_entities) if top_entities else "none identified"
 
+    watchlist_name = ""
     topic_clause = ""
     if body.watchlist_id is not None:
         entries = [e for e in repo.get_watchlist_enabled() if e.id == body.watchlist_id]
         if entries:
-            topic_clause = f" on topic '{entries[0].name}'"
+            watchlist_name = entries[0].name
+            topic_clause = f" on topic '{watchlist_name}'"
 
     prompt = SITREP_PROMPT.format(
         days=body.days,
@@ -1067,7 +1071,12 @@ async def intel_sitrep(request: Request, body: SitrepRequest) -> SitrepResponse:
         log.warning("sitrep generation failed: %s", exc)
         raise HTTPException(status_code=500, detail="AI generation failed — check provider configuration.")
 
-    return SitrepResponse(
+    generated_at = datetime.now(UTC).isoformat()
+    sitrep_id = repo.save_sitrep(
+        generated_at=generated_at,
+        watchlist_id=body.watchlist_id,
+        watchlist_name=watchlist_name,
+        days=body.days,
         situation=data.get("situation", ""),
         key_developments=data.get("key_developments", []),
         key_entities=data.get("key_entities", []),
@@ -1075,8 +1084,34 @@ async def intel_sitrep(request: Request, body: SitrepRequest) -> SitrepResponse:
         gaps=data.get("gaps", ""),
         recommended_focus=data.get("recommended_focus", ""),
         story_count=len(stories),
-        generated_at=datetime.now(UTC).isoformat(),
     )
+    return SitrepResponse(
+        id=sitrep_id,
+        situation=data.get("situation", ""),
+        key_developments=data.get("key_developments", []),
+        key_entities=data.get("key_entities", []),
+        confidence_assessment=data.get("confidence_assessment", ""),
+        gaps=data.get("gaps", ""),
+        recommended_focus=data.get("recommended_focus", ""),
+        story_count=len(stories),
+        generated_at=generated_at,
+        watchlist_id=body.watchlist_id,
+        watchlist_name=watchlist_name,
+    )
+
+
+@app.get("/api/intel/sitrep/history", response_model=list[SitrepListItem])
+async def list_sitreps(request: Request) -> list[SitrepListItem]:
+    rows = _repo(request).list_sitreps(limit=60)
+    return [SitrepListItem(**r) for r in rows]
+
+
+@app.get("/api/intel/sitrep/{sitrep_id}", response_model=SitrepResponse)
+async def get_sitrep_by_id(sitrep_id: int, request: Request) -> SitrepResponse:
+    row = _repo(request).get_sitrep(sitrep_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Sitrep not found")
+    return SitrepResponse(**row)
 
 
 # ── Digest ─────────────────────────────────────────────────────────────────────
@@ -1125,9 +1160,26 @@ async def get_digest(request: Request) -> DigestResponse:
             summary = "Summary unavailable."
         topics.append(DigestTopicResult(topic=entry.name, summary=summary, story_count=len(stories)))
 
-    result = DigestResponse(topics=topics, generated_at=datetime.now(UTC).isoformat())
+    generated_at = datetime.now(UTC).isoformat()
+    digest_id = _repo(request).save_digest(generated_at, [t.model_dump() for t in topics])
+    result = DigestResponse(id=digest_id, topics=topics, generated_at=generated_at)
     _digest_cache["result"] = result
     return result
+
+
+@app.get("/api/digest/history", response_model=list[DigestListItem])
+async def list_digests(request: Request) -> list[DigestListItem]:
+    rows = _repo(request).list_digests(limit=60)
+    return [DigestListItem(**r) for r in rows]
+
+
+@app.get("/api/digest/{digest_id}", response_model=DigestResponse)
+async def get_digest_by_id(digest_id: int, request: Request) -> DigestResponse:
+    row = _repo(request).get_digest(digest_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Digest not found")
+    topics = [DigestTopicResult(**t) for t in row["topics"]]
+    return DigestResponse(id=row["id"], topics=topics, generated_at=row["generated_at"])
 
 
 # ── SSE stream ─────────────────────────────────────────────────────────────────

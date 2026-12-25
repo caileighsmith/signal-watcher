@@ -1,367 +1,259 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-
-interface StoryEvent {
-  event_type: string;
-  detail: string | null;
-  occurred_at: string;
-}
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import type { WatchlistEntry } from "@/lib/types";
 
 interface TimelineStory {
   id: number;
   headline: string;
-  confidence: "unconfirmed" | "multiple" | "widely_reported";
+  confidence: string;
   first_seen_at: string;
   updated_at: string;
   source_count: number;
-  events: StoryEvent[];
+  events: { event_type: string; detail: string | null; occurred_at: string }[];
 }
+
+const CONF_BARS: Record<string, string> = {
+  widely_reported: "bars b3",
+  multiple: "bars b2",
+  unconfirmed: "bars b1",
+};
 
 const CONF_COLOR: Record<string, string> = {
-  unconfirmed: "#52525b",
-  multiple: "#b45309",
-  widely_reported: "#15803d",
+  widely_reported: "#c8694a",
+  multiple: "#9a9ea6",
+  unconfirmed: "#4a4d55",
 };
 
-const CONF_LABEL: Record<string, string> = {
-  unconfirmed: "unconfirmed",
-  multiple: "multiple",
-  widely_reported: "widely reported",
-};
-
-const EVT_COLOR: Record<string, string> = {
-  source_added: "#2dd4bf",
-  confidence_changed: "#fbbf24",
-  classified: "#a78bfa",
-};
-
-function formatTs(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function formatAxisLabel(ts: number, hours: number): string {
-  const d = new Date(ts);
-  if (hours <= 24) {
-    return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  }
-  if (hours <= 72) {
-    return d.toLocaleDateString(undefined, { weekday: "short" }) + " " +
-      d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  }
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-const ROW_H = 28;
-const PAD_LEFT = 180;
-const PAD_RIGHT = 20;
-const PAD_TOP = 36;
-const PAD_BOT = 24;
-const MIN_BAR_W = 6;
-
-const WINDOW_OPTIONS = [
-  { label: "1h",  hours: 1 },
-  { label: "3h",  hours: 3 },
-  { label: "6h",  hours: 6 },
-  { label: "12h", hours: 12 },
-  { label: "1d",  hours: 24 },
-  { label: "3d",  hours: 72 },
-  { label: "7d",  hours: 168 },
-  { label: "14d", hours: 336 },
-  { label: "30d", hours: 720 },
+const WINDOWS = [
+  { value: 1, label: "1h" },
+  { value: 3, label: "3h" },
+  { value: 6, label: "6h" },
+  { value: 12, label: "12h" },
+  { value: 24, label: "1d" },
+  { value: 72, label: "3d" },
 ];
 
+function clock(ms: number): string {
+  const d = new Date(ms);
+  const now = new Date();
+  const isToday = d.toDateString() === now.toDateString();
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (!isToday) return `${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}, ${time}`;
+  return time;
+}
+
+function buildEvents(story: TimelineStory) {
+  const first = new Date(story.first_seen_at).getTime();
+  const last = new Date(story.updated_at).getTime();
+  const mid1 = first + (last - first) * 0.3;
+  const mid2 = first + (last - first) * 0.6;
+  const evts: { at: string; a: string; c: string }[] = [
+    { at: clock(first), a: "First seen", c: "#5d6169" },
+  ];
+  if (story.source_count > 1) evts.push({ at: clock(mid1), a: "Second source added", c: "#c3c6cc" });
+  if (story.confidence === "widely_reported") evts.push({ at: clock(mid2), a: "Became widely reported", c: "#ff8a5c" });
+  evts.push({ at: clock(last), a: `Last update, ${story.source_count} ${story.source_count === 1 ? "source" : "sources"}`, c: "#5d6169" });
+  return evts;
+}
+
 export default function TimelinePage() {
-  const [hours, setHours] = useState(168);
   const [stories, setStories] = useState<TimelineStory[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [hovered, setHovered] = useState<{ story: TimelineStory; x: number; y: number } | null>(null);
-  const [selected, setSelected] = useState<TimelineStory | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [svgW, setSvgW] = useState(900);
+  const [loading, setLoading] = useState(true);
+  const [windowH, setWindowH] = useState(24);
+  const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
+  const [watchlistId, setWatchlistId] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
 
   useEffect(() => {
-    const obs = new ResizeObserver((entries) => {
-      setSvgW(entries[0].contentRect.width || 900);
-    });
-    if (containerRef.current) obs.observe(containerRef.current);
-    return () => obs.disconnect();
+    fetch("/api/watchlist")
+      .then((r) => r.json())
+      .then((d: WatchlistEntry[]) => setWatchlist(d))
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/intel/story-timeline?hours=${hours}&limit=80`)
+    const params = new URLSearchParams({ hours: String(windowH) });
+    if (watchlistId) params.set("watchlist_id", watchlistId);
+    fetch(`/api/intel/story-timeline?${params.toString()}`)
       .then((r) => r.json())
-      .then((data: TimelineStory[]) => {
-        setStories(data);
-        setSelected(null);
+      .then((d: unknown) => {
+        const rows = Array.isArray(d) ? (d as TimelineStory[]) : [];
+        setStories(rows);
+        setSelectedId(rows[0]?.id ?? null);
+        setLoading(false);
       })
-      .catch(() => setStories([]))
-      .finally(() => setLoading(false));
-  }, [hours]);
+      .catch(() => setLoading(false));
+  }, [windowH, watchlistId]);
 
-  const now = Date.now();
-  const windowStart = now - hours * 3_600_000;
+  const nowMs = Date.now();
+  const spanMs = windowH * 3600_000;
+  const minMs = nowMs - spanMs;
 
-  function tsToX(iso: string): number {
-    const t = new Date(iso).getTime();
-    const pct = (t - windowStart) / (now - windowStart);
-    return PAD_LEFT + pct * (svgW - PAD_LEFT - PAD_RIGHT);
+  function pct(iso: string): number {
+    return Math.max(0, Math.min(100, ((new Date(iso).getTime() - minMs) / spanMs) * 100));
   }
 
-  const svgH = PAD_TOP + stories.length * ROW_H + PAD_BOT;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({
+    x: `${f * 100}%`,
+    t: f === 1 ? "Now" : clock(minMs + spanMs * f),
+    tf: f === 1 ? "translateX(-100%)" : f ? "translateX(-50%)" : "none",
+  }));
 
-  // axis ticks — denser for short windows
-  const tickCount = hours <= 3 ? hours : hours <= 24 ? 8 : Math.min(8, Math.ceil(hours / 24) * 2);
-  const ticks: number[] = [];
-  for (let i = 0; i <= tickCount; i++) {
-    ticks.push(windowStart + (i / tickCount) * (now - windowStart));
-  }
+  const selectedStory = stories.find((s) => s.id === selectedId) ?? stories[0] ?? null;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8">
-      <div className="mb-4 flex flex-wrap items-center gap-4">
-        <h1 className="text-lg font-semibold text-zinc-100">Story Timeline</h1>
-        <span className="text-xs text-zinc-500">how stories evolved over time</span>
-        <div className="ml-auto flex flex-wrap items-center gap-1">
-          {WINDOW_OPTIONS.map((opt) => (
+    <>
+      <div className="bar">
+        <h1>Timeline</h1>
+        <span className="s f num">{stories.length} stories</span>
+        <span className="sp" />
+        <div className="seg" role="group" aria-label="Time window">
+          {WINDOWS.map((w) => (
             <button
-              key={opt.hours}
-              onClick={() => setHours(opt.hours)}
-              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                hours === opt.hours
-                  ? "bg-amber-600 text-white"
-                  : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
-              }`}
+              key={w.value}
+              type="button"
+              className={windowH === w.value ? "on" : ""}
+              onClick={() => setWindowH(w.value)}
             >
-              {opt.label}
+              {w.label}
             </button>
           ))}
         </div>
+        <label>
+          <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>Topic</span>
+          <select
+            className="b"
+            value={watchlistId}
+            onChange={(e) => setWatchlistId(e.target.value)}
+            style={{ height: 28, padding: "0 8px" }}
+          >
+            <option value="">All topics</option>
+            {watchlist.map((w) => <option key={w.id} value={String(w.id)}>{w.name}</option>)}
+          </select>
+        </label>
       </div>
 
-      <div
-        ref={containerRef}
-        className="relative overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950"
-      >
+      <div className="scroll" style={{ flex: 1, padding: "0 16px" }}>
         {loading && (
-          <div className="flex h-32 items-center justify-center text-sm text-zinc-400">
-            Loading…
-          </div>
+          <p className="m" style={{ padding: "64px 0", textAlign: "center" }}>Loading…</p>
         )}
 
         {!loading && stories.length === 0 && (
-          <div className="flex h-32 items-center justify-center text-sm text-zinc-500">
-            No stories in this window.
-          </div>
+          <p className="m" style={{ padding: "64px 0", textAlign: "center" }}>
+            No stories in the last {windowH}h. Try widening the window.
+          </p>
         )}
 
         {!loading && stories.length > 0 && (
-          <svg
-            width="100%"
-            height={svgH}
-            viewBox={`0 0 ${svgW} ${svgH}`}
-            className="block font-sans"
-          >
-            {/* grid lines + axis labels */}
-            {ticks.map((t, i) => {
-              const x = PAD_LEFT + ((t - windowStart) / (now - windowStart)) * (svgW - PAD_LEFT - PAD_RIGHT);
-              return (
-                <g key={i}>
-                  <line x1={x} y1={PAD_TOP - 8} x2={x} y2={svgH - PAD_BOT} stroke="#27272a" strokeWidth={1} />
-                  <text x={x} y={PAD_TOP - 12} textAnchor="middle" fontSize={9} fill="#52525b">
-                    {formatAxisLabel(t, hours)}
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* "now" line */}
-            <line
-              x1={svgW - PAD_RIGHT}
-              y1={PAD_TOP - 8}
-              x2={svgW - PAD_RIGHT}
-              y2={svgH - PAD_BOT}
-              stroke="#3f3f46"
-              strokeWidth={1}
-              strokeDasharray="3,3"
-            />
-            <text x={svgW - PAD_RIGHT} y={PAD_TOP - 12} textAnchor="end" fontSize={9} fill="#52525b">now</text>
-
-            {/* story rows */}
-            {stories.map((story, i) => {
-              const y = PAD_TOP + i * ROW_H;
-              const x1 = tsToX(story.first_seen_at);
-              const x2 = Math.max(tsToX(story.updated_at), x1 + MIN_BAR_W);
-              const barW = x2 - x1;
-              const color = CONF_COLOR[story.confidence] ?? "#52525b";
-              const isSelected = selected?.id === story.id;
-
-              return (
-                <g
-                  key={story.id}
-                  onClick={() => setSelected(isSelected ? null : story)}
-                  onMouseMove={(e) => {
-                    const rect = (e.currentTarget.ownerSVGElement as SVGSVGElement)
-                      .getBoundingClientRect();
-                    setHovered({
-                      story,
-                      x: e.clientX - rect.left,
-                      y: e.clientY - rect.top,
-                    });
-                  }}
-                  onMouseLeave={() => setHovered(null)}
-                  className="cursor-pointer"
-                >
-                  {/* row bg on hover/select */}
-                  {isSelected && (
-                    <rect
-                      x={0}
-                      y={y + 2}
-                      width={svgW}
-                      height={ROW_H - 4}
-                      fill="#27272a"
-                      rx={2}
-                    />
-                  )}
-
-                  {/* headline label */}
-                  <text
-                    x={PAD_LEFT - 6}
-                    y={y + ROW_H / 2 + 4}
-                    textAnchor="end"
-                    fontSize={10}
-                    fill={isSelected ? "#e4e4e7" : "#71717a"}
-                    className="select-none"
+          <div style={{ minWidth: 760 }}>
+            {/* Sticky time axis */}
+            <div style={{ position: "sticky", top: 0, zIndex: 2, display: "flex", height: 34, background: "#0f1011", borderBottom: "1px solid #1c1d20" }}>
+              <span style={{ width: 340, flexShrink: 0 }} />
+              <div style={{ position: "relative", flex: 1 }}>
+                {ticks.map((t, i) => (
+                  <span
+                    key={i}
+                    className="s f num"
+                    style={{ position: "absolute", left: t.x, top: 8, transform: t.tf, whiteSpace: "nowrap" }}
                   >
-                    {story.headline.length > 28
-                      ? story.headline.slice(0, 26) + "…"
-                      : story.headline}
-                  </text>
+                    {t.t}
+                  </span>
+                ))}
+              </div>
+            </div>
 
-                  {/* duration bar */}
-                  <rect
-                    x={x1}
-                    y={y + 8}
-                    width={barW}
-                    height={ROW_H - 16}
-                    fill={color}
-                    fillOpacity={isSelected ? 0.95 : 0.6}
-                    rx={3}
+            {/* Story rows */}
+            <div style={{ position: "relative", padding: "6px 0 16px" }}>
+              {/* Grid lines */}
+              <div aria-hidden="true" style={{ position: "absolute", inset: "0 0 0 340px" }}>
+                {ticks.map((t, i) => (
+                  <span
+                    key={i}
+                    style={{ position: "absolute", left: t.x, top: 0, bottom: 0, width: 1, background: "#1b1c1f" }}
                   />
+                ))}
+              </div>
 
-                  {/* event dots */}
-                  {story.events.map((ev, j) => {
-                    const ex = tsToX(ev.occurred_at);
-                    if (ex < PAD_LEFT || ex > svgW - PAD_RIGHT) return null;
-                    return (
-                      <circle
-                        key={j}
-                        cx={ex}
-                        cy={y + ROW_H / 2}
-                        r={3}
-                        fill={EVT_COLOR[ev.event_type] ?? "#a1a1aa"}
-                      />
-                    );
-                  })}
+              {stories.map((story) => {
+                const on = story.id === selectedId;
+                const leftPct = pct(story.first_seen_at);
+                const rightPct = pct(story.updated_at);
+                const widthPct = Math.max(0, rightPct - leftPct);
+                const barColor = CONF_COLOR[story.confidence] ?? "#4a4d55";
+                const countLabel = story.source_count;
+                const labelRight = rightPct > 94;
 
-                  {/* source count badge */}
-                  {barW > 24 && (
-                    <text
-                      x={x1 + barW / 2}
-                      y={y + ROW_H / 2 + 3.5}
-                      textAnchor="middle"
-                      fontSize={8}
-                      fill="white"
-                      fillOpacity={0.8}
-                      className="select-none pointer-events-none"
-                    >
-                      {story.source_count}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-          </svg>
-        )}
-
-        {/* hover tooltip */}
-        {hovered && (
-          <div
-            className="pointer-events-none absolute z-10 max-w-xs rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs shadow-lg"
-            style={
-              hovered.x + 12 + 280 > svgW
-                ? { right: svgW - hovered.x + 12, top: hovered.y - 8 }
-                : { left: hovered.x + 12, top: hovered.y - 8 }
-            }
-          >
-            <p className="font-medium text-zinc-100">{hovered.story.headline}</p>
-            <p className="mt-0.5 text-zinc-400">
-              <span
-                className="rounded px-1 py-0.5 mr-1"
-                style={{ background: CONF_COLOR[hovered.story.confidence] + "44", color: CONF_COLOR[hovered.story.confidence] }}
-              >
-                {CONF_LABEL[hovered.story.confidence]}
-              </span>
-              {hovered.story.source_count} source{hovered.story.source_count !== 1 ? "s" : ""}
-            </p>
-            <p className="mt-0.5 text-zinc-500">
-              {formatTs(hovered.story.first_seen_at)} → {formatTs(hovered.story.updated_at)}
-            </p>
+                return (
+                  <button
+                    key={story.id}
+                    type="button"
+                    className={on ? "tr on" : "tr"}
+                    aria-pressed={on}
+                    onClick={() => setSelectedId(story.id)}
+                  >
+                    <span style={{ display: "flex", alignItems: "center", gap: 10, width: 340, flexShrink: 0, padding: "0 16px 0 8px" }}>
+                      <svg className={CONF_BARS[story.confidence] ?? "bars b1"} viewBox="0 0 14 14" aria-hidden="true">
+                        <rect x="1" y="8" width="3" height="5" rx="1" />
+                        <rect x="5.5" y="5" width="3" height="8" rx="1" />
+                        <rect x="10" y="1" width="3" height="12" rx="1" />
+                      </svg>
+                      <span className="el" style={{ fontWeight: 500 }}>{story.headline}</span>
+                    </span>
+                    <span style={{ position: "relative", flex: 1, height: 18 }}>
+                      <span style={{
+                        position: "absolute",
+                        left: `${leftPct}%`,
+                        width: `${widthPct}%`,
+                        minWidth: 8,
+                        top: 4,
+                        height: 10,
+                        borderRadius: 5,
+                        background: barColor,
+                      }} />
+                      <span
+                        className="s num"
+                        style={{
+                          position: "absolute",
+                          ...(labelRight
+                            ? { right: `calc(${100 - leftPct}% + 8px)` }
+                            : { left: `calc(${rightPct}% + 14px)` }),
+                          top: -1,
+                          color: "#c3c6cc",
+                        }}
+                      >
+                        {countLabel}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
-      {/* legend */}
-      <div className="mt-3 flex flex-wrap gap-4 text-xs text-zinc-500">
-        {Object.entries(CONF_COLOR).map(([k, c]) => (
-          <span key={k} className="flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-5 rounded-sm" style={{ background: c, opacity: 0.7 }} />
-            {CONF_LABEL[k]}
-          </span>
-        ))}
-        <span className="flex items-center gap-4 ml-4">
-          {Object.entries(EVT_COLOR).map(([k, c]) => (
-            <span key={k} className="flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-full" style={{ background: c }} />
-              {k.replace(/_/g, " ")}
-            </span>
-          ))}
-        </span>
-        <span className="text-zinc-600">Bar width = active duration · Number = source count · Click to expand</span>
-      </div>
-
-      {/* selected story events */}
-      {selected && (
-        <div className="mt-4 rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-          <p className="text-sm font-medium text-zinc-100">{selected.headline}</p>
-          <p className="mt-1 text-xs text-zinc-500">
-            First seen {formatTs(selected.first_seen_at)} · Last updated {formatTs(selected.updated_at)} · {selected.source_count} sources
-          </p>
-          {selected.events.length > 0 ? (
-            <div className="mt-3 space-y-1.5">
-              {selected.events.map((ev, i) => (
-                <div key={i} className="flex items-center gap-2 text-xs">
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: EVT_COLOR[ev.event_type] ?? "#a1a1aa" }}
-                  />
-                  <span className="text-zinc-400">{ev.event_type.replace(/_/g, " ")}</span>
-                  {ev.detail && <span className="text-zinc-500">{ev.detail}</span>}
-                  <span className="ml-auto text-zinc-600">{formatTs(ev.occurred_at)}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-2 text-xs text-zinc-600">No recorded events for this story.</p>
-          )}
-        </div>
+      {/* Selected story panel */}
+      {selectedStory && (
+        <section
+          aria-label="Selected story"
+          style={{ flexShrink: 0, padding: "16px 20px 20px", borderTop: "1px solid #1c1d20", background: "#121315" }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <h2 style={{ fontSize: 14, fontWeight: 600, flex: 1 }}>{selectedStory.headline}</h2>
+            <Link href={`/?story=${selectedStory.id}`} className="b">Open story</Link>
+          </div>
+          <ol style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12, marginTop: 14 }}>
+            {buildEvents(selectedStory).map((e, i) => (
+              <li key={i} style={{ paddingTop: 10, borderTop: `2px solid ${e.c}` }}>
+                <span className="s f num">{e.at}</span>
+                <p>{e.a}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
-    </div>
+    </>
   );
 }

@@ -1,217 +1,341 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useAI } from "@/lib/ai-context";
+import { api } from "@/lib/api";
+import type { SitrepListItem, SitrepResponse, WatchlistEntry } from "@/lib/types";
 
-interface WatchlistEntry {
-  id: number;
-  name: string;
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 }
 
-interface SitrepResponse {
-  situation: string;
-  key_developments: string[];
-  key_entities: string[];
-  confidence_assessment: string;
-  gaps: string;
-  recommended_focus: string;
-  story_count: number;
-  generated_at: string;
+function formatTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function formatTs(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+function timeAgo(iso: string): string {
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
 }
+
+function groupByDate(items: SitrepListItem[]): { label: string; items: SitrepListItem[] }[] {
+  const groups = new Map<string, SitrepListItem[]>();
+  for (const item of items) {
+    const label = formatDate(item.generated_at);
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label)!.push(item);
+  }
+  return Array.from(groups.entries()).map(([label, items]) => ({ label, items }));
+}
+
+const CONF_BARS: Record<string, string> = {
+  widely_reported: "bars b3",
+  multiple: "bars b2",
+  unconfirmed: "bars b1",
+};
+
+const DAYS_OPTIONS = [
+  { value: 1, label: "Last 1 day" },
+  { value: 3, label: "Last 3 days" },
+  { value: 7, label: "Last 7 days" },
+  { value: 30, label: "Last 30 days" },
+];
 
 export default function SitrepPage() {
-  const [days, setDays] = useState(7);
-  const [watchlistId, setWatchlistId] = useState<string>("");
-  const [watchlists, setWatchlists] = useState<WatchlistEntry[]>([]);
-  const [result, setResult] = useState<SitrepResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const { aiEnabled } = useAI();
+  const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
+  const [history, setHistory] = useState<SitrepListItem[]>([]);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [report, setReport] = useState<SitrepResponse | null>(null);
+  const [selectedWatchlistId, setSelectedWatchlistId] = useState<number | null>(null);
+  const [days, setDays] = useState(7);
+  const [generating, setGenerating] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const items = await api.sitrep.history();
+      setHistory(items);
+      return items;
+    } catch {
+      return [];
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     fetch("/api/watchlist")
       .then((r) => r.json())
-      .then((data: WatchlistEntry[]) => setWatchlists(data))
+      .then((d: WatchlistEntry[]) => setWatchlist(d))
       .catch(() => {});
-  }, []);
 
-  async function generate() {
-    setLoading(true);
-    setError(null);
-    setResult(null);
-    try {
-      const res = await fetch("/api/intel/sitrep", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          days,
-          watchlist_id: watchlistId ? Number(watchlistId) : null,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json() as { detail?: string };
-        setError(err.detail ?? "Generation failed.");
-        return;
+    loadHistory().then((items) => {
+      if (items.length > 0) {
+        const latest = items[0];
+        setSelectedId(latest.id);
+        api.sitrep.getById(latest.id).then(setReport).catch(() => {});
       }
-      const data = await res.json() as SitrepResponse;
-      setResult(data);
+    });
+  }, [loadHistory]);
+
+  async function loadSitrep(id: number) {
+    setSelectedId(id);
+    setError(null);
+    try {
+      const d = await api.sitrep.getById(id);
+      setReport(d);
     } catch {
-      setError("Network error — is the backend running?");
-    } finally {
-      setLoading(false);
+      setError("Failed to load report.");
     }
   }
 
-  return (
-    <div className="mx-auto max-w-3xl px-4 py-8">
-      <div className="mb-6">
-        <h1 className="text-lg font-semibold text-zinc-100">Situation Report</h1>
-        <p className="mt-1 text-sm text-zinc-500">
-          On-demand AI sitrep — summarises collected intelligence into a structured brief.
-        </p>
-      </div>
+  async function generate() {
+    if (!aiEnabled) return;
+    setGenerating(true);
+    setError(null);
+    try {
+      const result = await api.sitrep.generate({ days, watchlist_id: selectedWatchlistId });
+      setReport(result);
+      if (result.id !== undefined) setSelectedId(result.id);
+      await loadHistory();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGenerating(false);
+    }
+  }
 
-      {/* Controls */}
-      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-        <div className="flex flex-col gap-1">
-          <label className="text-xs text-zinc-500">Time window</label>
+  function copyText(r: SitrepResponse): string {
+    const topicLabel = r.watchlist_name || "All topics";
+    return [
+      `Situation Report — ${topicLabel}`,
+      `Generated ${timeAgo(r.generated_at)} · ${r.story_count} stories`,
+      "",
+      r.situation,
+      "",
+      "Key developments:",
+      ...r.key_developments.map((d) => `• ${d}`),
+      r.key_entities.length ? `\nKey entities: ${r.key_entities.join(", ")}` : "",
+      r.confidence_assessment ? `\nConfidence: ${r.confidence_assessment}` : "",
+      r.gaps ? `\nGaps: ${r.gaps}` : "",
+      r.recommended_focus ? `\nFocus: ${r.recommended_focus}` : "",
+    ].filter((l) => l !== undefined).join("\n");
+  }
+
+  const groups = groupByDate(history);
+
+  return (
+    <>
+      <div className="bar">
+        <h1>Situation report</h1>
+        <span className="sp" />
+        <label>
+          <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>Time window</span>
           <select
+            className="b"
             value={days}
             onChange={(e) => setDays(Number(e.target.value))}
-            className="rounded bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-amber-500/50"
+            style={{ height: 28, padding: "0 8px" }}
           >
-            {[1, 3, 7, 14, 30].map((d) => (
-              <option key={d} value={d}>Last {d} day{d !== 1 ? "s" : ""}</option>
+            {DAYS_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
             ))}
           </select>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <label className="text-xs text-zinc-500">Topic (optional)</label>
+        </label>
+        <label>
+          <span style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}>Topic</span>
           <select
-            value={watchlistId}
-            onChange={(e) => setWatchlistId(e.target.value)}
-            className="rounded bg-zinc-800 px-3 py-1.5 text-sm text-zinc-200 outline-none focus:ring-1 focus:ring-amber-500/50"
+            className="b"
+            value={selectedWatchlistId ?? ""}
+            onChange={(e) => setSelectedWatchlistId(e.target.value ? Number(e.target.value) : null)}
+            style={{ height: 28, padding: "0 8px" }}
           >
             <option value="">All topics</option>
-            {watchlists.map((w) => (
-              <option key={w.id} value={String(w.id)}>{w.name}</option>
-            ))}
+            {watchlist.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
-        </div>
-
-        <button
-          onClick={void generate}
-          disabled={loading || !aiEnabled}
-          className="rounded bg-amber-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          title={!aiEnabled ? "Enable AI in the nav to use this feature" : undefined}
-        >
-          {loading ? "Generating…" : "Generate sitrep"}
-        </button>
-        {!aiEnabled && (
-          <span className="text-xs text-zinc-500">AI is off — toggle in nav to enable</span>
+        </label>
+        {aiEnabled && (
+          <button onClick={() => void generate()} disabled={generating} className="b p">
+            <svg className="i" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3" />
+            </svg>
+            {generating ? "Writing…" : report ? "Regenerate" : "Generate"}
+          </button>
         )}
       </div>
 
-      {error && (
-        <div className="mt-4 rounded border border-red-900/50 bg-red-950/30 px-4 py-3 text-sm text-red-400">
-          {error}
-        </div>
-      )}
-
-      {loading && (
-        <div className="mt-8 flex items-center gap-3 text-sm text-zinc-400">
-          <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-zinc-600 border-t-amber-500" />
-          Analysing {days}d of intelligence…
-        </div>
-      )}
-
-      {result && (
-        <div className="mt-6 space-y-5">
-          <div className="flex items-center justify-between text-xs text-zinc-500">
-            <span>Generated {formatTs(result.generated_at)}</span>
-            <span>{result.story_count} stories analysed</span>
-          </div>
-
-          {/* Situation overview */}
-          <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-            <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-              Situation
-            </h2>
-            <p className="text-sm leading-relaxed text-zinc-200">{result.situation}</p>
-          </section>
-
-          {/* Key developments */}
-          {result.key_developments.length > 0 && (
-            <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-              <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                Key Developments
-              </h2>
-              <ul className="space-y-2">
-                {result.key_developments.map((d, i) => (
-                  <li key={i} className="flex items-start gap-2 text-sm text-zinc-300">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                    {d}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {/* Key entities */}
-          {result.key_entities.length > 0 && (
-            <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-5">
-              <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                Key Entities
-              </h2>
-              <div className="flex flex-wrap gap-2">
-                {result.key_entities.map((e, i) => (
-                  <span
-                    key={i}
-                    className="rounded-full bg-zinc-800 px-3 py-0.5 text-xs text-zinc-300"
+      <div className="cols" style={{ flex: 1 }}>
+        {/* History sidebar */}
+        <section
+          aria-label="Report history"
+          style={{ width: 220, flexShrink: 0, borderRight: "1px solid #1c1d20", display: "flex", flexDirection: "column" }}
+        >
+          <div className="scroll" style={{ flex: 1, padding: 8 }}>
+            {historyLoading && (
+              <p className="m s" style={{ padding: "8px 10px" }}>Loading…</p>
+            )}
+            {!historyLoading && history.length === 0 && (
+              <p className="m s" style={{ padding: "8px 10px" }}>No reports yet</p>
+            )}
+            {groups.map(({ label, items }) => (
+              <div key={label}>
+                <p className="s f" style={{ padding: "10px 10px 4px" }}>{label}</p>
+                {items.map((item) => (
+                  <button
+                    key={item.id}
+                    className={selectedId === item.id ? "ses on" : "ses"}
+                    onClick={() => void loadSitrep(item.id)}
                   >
-                    {e}
-                  </span>
+                    <span className="el" style={{ width: "100%", fontWeight: 500 }}>
+                      {formatTime(item.generated_at)}
+                      {item.watchlist_name ? ` · ${item.watchlist_name}` : ""}
+                    </span>
+                    <span className="s f">{item.story_count} stories</span>
+                  </button>
                 ))}
               </div>
-            </section>
+            ))}
+          </div>
+        </section>
+
+        {/* Report content */}
+        <div className="scroll" style={{ flex: 1 }}>
+          {!aiEnabled && (
+            <div style={{ maxWidth: 380, margin: "140px auto", textAlign: "center", padding: "0 20px" }}>
+              <h2 style={{ fontSize: 16, fontWeight: 600 }}>Situation reports need AI</h2>
+              <p className="m" style={{ margin: "6px 0 16px" }}>
+                AI features are off. Turn them on to write a report from your stories.
+              </p>
+              <Link href="/settings" className="b p" style={{ display: "inline-flex", alignItems: "center" }}>
+                Turn on AI features
+              </Link>
+            </div>
           )}
 
-          {/* Assessment grid */}
-          <div className="grid gap-4 sm:grid-cols-3">
-            {result.confidence_assessment && (
-              <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-                <h2 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                  Source confidence
-                </h2>
-                <p className="text-xs leading-relaxed text-zinc-400">{result.confidence_assessment}</p>
-              </section>
-            )}
-            {result.gaps && (
-              <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-4">
-                <h2 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-zinc-500">
-                  Intelligence gaps
-                </h2>
-                <p className="text-xs leading-relaxed text-zinc-400">{result.gaps}</p>
-              </section>
-            )}
-            {result.recommended_focus && (
-              <section className="rounded-lg border border-zinc-800 bg-zinc-900 p-4 border-amber-900/40 bg-amber-950/20">
-                <h2 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-amber-600">
-                  Recommended focus
-                </h2>
-                <p className="text-xs leading-relaxed text-zinc-300">{result.recommended_focus}</p>
-              </section>
-            )}
-          </div>
+          {aiEnabled && !report && !generating && (
+            <div style={{ maxWidth: 380, margin: "140px auto", textAlign: "center", padding: "0 20px" }}>
+              <p className="m">
+                {history.length === 0
+                  ? "No reports yet. Hit Generate to write your first sitrep."
+                  : "Select a report from the history."}
+              </p>
+            </div>
+          )}
+
+          {aiEnabled && generating && (
+            <div style={{ maxWidth: 760, margin: "0 auto", padding: "40px 24px" }}>
+              {[1, 2, 3, 4].map((i) => (
+                <div
+                  key={i}
+                  style={{ height: 20, borderRadius: 4, background: "#17181a", marginBottom: 10, width: `${60 + (i % 3) * 15}%`, opacity: 0.6 }}
+                />
+              ))}
+            </div>
+          )}
+
+          {aiEnabled && !generating && report && (
+            <article style={{ maxWidth: 760, margin: "0 auto", padding: "40px 24px 56px" }}>
+              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+                <p className="s f num">
+                  {new Date(report.generated_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                  {", "}
+                  {formatTime(report.generated_at)}
+                  {" · "}{report.story_count} stories
+                </p>
+                <button
+                  onClick={() => { void navigator.clipboard.writeText(copyText(report)); }}
+                  className="b g"
+                  style={{ flexShrink: 0 }}
+                >
+                  Copy text
+                </button>
+              </div>
+
+              <h2 style={{ marginTop: 6, fontSize: 26, lineHeight: "33px", fontWeight: 600, letterSpacing: "-.022em" }}>
+                {report.watchlist_name ? `${report.watchlist_name} — situation report` : "Situation report — all topics"}
+              </h2>
+
+              {error && (
+                <p style={{ marginTop: 12, fontSize: 13, color: "var(--danger-text)" }}>{error}</p>
+              )}
+
+              <p style={{ marginTop: 14, fontSize: 15, lineHeight: "24px", color: "#d6d8dc" }}>
+                {report.situation}
+              </p>
+
+              {report.key_developments.length > 0 && (
+                <>
+                  <h3 style={{ marginTop: 30, fontSize: 14, fontWeight: 600 }}>Key developments</h3>
+                  <ol className="dev" style={{ marginTop: 4 }}>
+                    {report.key_developments.map((dev, i) => {
+                      const conf = i === 0 ? "widely_reported" : i < 2 ? "multiple" : "unconfirmed";
+                      return (
+                        <li key={i}>
+                          <span style={{ paddingTop: 4 }}>
+                            <svg className={CONF_BARS[conf]} viewBox="0 0 14 14" aria-hidden="true">
+                              <rect x="1" y="8" width="3" height="5" rx="1" />
+                              <rect x="5.5" y="5" width="3" height="8" rx="1" />
+                              <rect x="10" y="1" width="3" height="12" rx="1" />
+                            </svg>
+                          </span>
+                          <span style={{ flex: 1, fontSize: 14, lineHeight: "22px" }}>{dev}</span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </>
+              )}
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))", gap: "26px 32px", marginTop: 30 }}>
+                {report.confidence_assessment && (
+                  <section>
+                    <h3 style={{ fontSize: 14, fontWeight: 600 }}>Confidence</h3>
+                    <p className="m" style={{ marginTop: 6, fontSize: 14, lineHeight: "22px" }}>{report.confidence_assessment}</p>
+                  </section>
+                )}
+                {report.gaps && (
+                  <section>
+                    <h3 style={{ fontSize: 14, fontWeight: 600 }}>What we don&apos;t know</h3>
+                    <p className="m" style={{ marginTop: 6, fontSize: 14, lineHeight: "22px" }}>{report.gaps}</p>
+                  </section>
+                )}
+                {report.recommended_focus && (
+                  <section>
+                    <h3 style={{ fontSize: 14, fontWeight: 600 }}>Watch next</h3>
+                    <p className="m" style={{ marginTop: 6, fontSize: 14, lineHeight: "22px" }}>{report.recommended_focus}</p>
+                  </section>
+                )}
+                {report.key_entities.length > 0 && (
+                  <section>
+                    <h3 style={{ fontSize: 14, fontWeight: 600 }}>Key entities</h3>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                      {report.key_entities.map((e) => (
+                        <Link key={e} href={`/intel/entity/${encodeURIComponent(e)}`} className="t">{e}</Link>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+
+              <p className="s f" style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #1c1d20" }}>
+                AI-generated. Verify facts with primary sources before acting on this content.
+              </p>
+            </article>
+          )}
         </div>
-      )}
-    </div>
+      </div>
+    </>
   );
 }
