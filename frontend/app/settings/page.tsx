@@ -411,6 +411,35 @@ export default function SettingsPage() {
               </p>
             )}
           </PlaneSection>
+
+          <PlaneSection title="RSS Export">
+            <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "0 0 12px" }}>
+              Subscribe to your Signal Watcher feed in any RSS/Atom reader. Returns the last 50 stories ordered by most recent.
+            </p>
+            <FieldRow label="Feed URL">
+              <div style={{ display: "flex", gap: 8 }}>
+                <input
+                  type="text"
+                  readOnly
+                  value="http://localhost:8000/api/export/rss"
+                  className="field"
+                  style={{ flex: 1, cursor: "text" }}
+                  onFocus={(e) => e.target.select()}
+                />
+                <button
+                  className="btn-ghost"
+                  style={{ height: 40, padding: "0 14px", fontSize: 13, flexShrink: 0 }}
+                  onClick={() => void navigator.clipboard.writeText("http://localhost:8000/api/export/rss")}
+                >
+                  Copy
+                </button>
+              </div>
+            </FieldRow>
+            <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "8px 0 0" }}>
+              Add <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>?confidence=widely_reported</code> or{" "}
+              <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>?watchlist_id=1</code> to filter.
+            </p>
+          </PlaneSection>
         </div>
       </div>
       </div>

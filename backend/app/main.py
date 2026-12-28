@@ -6,6 +6,7 @@ import json
 import logging
 import logging.config
 import os
+import xml.etree.ElementTree as ET
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -14,7 +15,7 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sse_starlette.sse import EventSourceResponse
 
 from .classifier import (
@@ -769,6 +770,45 @@ async def export_stories(
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=signal-watcher-export.csv"},
     )
+
+
+_ATOM_NS = "http://www.w3.org/2005/Atom"
+ET.register_namespace("", _ATOM_NS)
+
+
+def _build_atom_feed(stories: list[Any]) -> str:
+    def _el(tag: str) -> str:
+        return f"{{{_ATOM_NS}}}{tag}"
+
+    feed = ET.Element(_el("feed"))
+    ET.SubElement(feed, _el("title")).text = "Signal Watcher"
+    ET.SubElement(feed, _el("id")).text = "urn:signal-watcher:feed"
+    updated = stories[0].updated_at if stories else datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ET.SubElement(feed, _el("updated")).text = updated
+
+    for story in stories:
+        entry = ET.SubElement(feed, _el("entry"))
+        ET.SubElement(entry, _el("title")).text = story.headline
+        ET.SubElement(entry, _el("id")).text = f"urn:signal-watcher:story:{story.id}"
+        ET.SubElement(entry, _el("updated")).text = story.updated_at
+        ET.SubElement(entry, _el("summary")).text = f"{story.source_count} source(s) · {story.confidence}"
+
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(feed, encoding="unicode")
+
+
+@app.get("/api/export/rss")
+async def export_rss(
+    request: Request,
+    confidence: str | None = None,
+    watchlist_id: int | None = None,
+) -> Response:
+    stories, _ = _repo(request).list_stories(
+        confidence=confidence,
+        watchlist_id=watchlist_id,
+        limit=50,
+        page=1,
+    )
+    return Response(content=_build_atom_feed(stories), media_type="application/atom+xml")
 
 
 @app.get("/api/stories/{story_id}", response_model=StoryWithItems)
