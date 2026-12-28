@@ -33,7 +33,6 @@ from .classifier import (
     parse_search_synthesis,
     parse_sitrep_response,
 )
-from .embeddings import OllamaEmbedProvider, get_embed_provider
 from .collectors.base import SourceHealth
 from .collectors.bluesky import SOURCE_DISPLAY as BS_DISPLAY
 from .collectors.bluesky import SOURCE_ID as BS_ID
@@ -63,6 +62,7 @@ from .collectors.wikipedia import WikipediaCollector
 from .config import config
 from .db.init import SCHEMA_VERSION, init_db
 from .demo import FIXTURE_ITEMS, run_demo
+from .embeddings import OllamaEmbedProvider, get_embed_provider
 from .enrichment import fetch_ddg, fetch_wikipedia
 from .models import (
     AdminAuthRequest,
@@ -838,6 +838,11 @@ async def remove_tag(request: Request, story_id: int, tag: str) -> dict[str, Any
 @app.get("/api/intel/activity-heatmap")
 async def intel_activity_heatmap(request: Request, days: int = 7) -> dict[str, Any]:
     return _repo(request).get_activity_heatmap(days=days)
+
+
+@app.get("/api/intel/story-map")
+async def intel_story_map(request: Request) -> list[dict[str, Any]]:
+    return _repo(request).get_story_map()
 
 
 @app.get("/api/intel/story-timeline")

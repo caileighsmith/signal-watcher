@@ -715,9 +715,218 @@
         "US-033"
       ],
       "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-036",
+      "title": "Geographic story map",
+      "description": "As a user, I want a map view that plots stories by their geographic focus so I can see at a glance where in the world things are happening.",
+      "acceptanceCriteria": [
+        "Install leaflet and @types/leaflet in frontend/",
+        "frontend/app/intel/map/page.tsx — new page; fetches GET /api/intel/story-map and renders a Leaflet map initialised to world view (zoom 2)",
+        "backend/app/main.py — add GET /api/intel/story-map returning [{story_id, headline, confidence, lat, lng, place_name}]; coordinates derived from story_entities WHERE type='place' joined against a places table (see below); stories without any place entity are excluded",
+        "backend/app/db/init.py — add places table: (name TEXT PRIMARY KEY, lat REAL, lng REAL); seed with ~20 major world capitals; SCHEMA_VERSION bumped, idempotent migration",
+        "backend/app/repository.py — add get_place_coords(name: str) -> tuple[float, float] | None; called after entity extraction when entity type is 'place'",
+        "Map markers: unconfirmed=grey, multiple=white, widely_reported=orange; clicking a marker opens a small popup with headline + 'Open story' link to /?story={id}",
+        "frontend/components/Nav.tsx — add Map link under Intel section",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 36,
+      "passes": true,
+      "notes": "Requires US-013 (entity extraction) to populate place entities.",
+      "dependsOn": [
+        "US-013"
+      ],
+      "completionNotes": "Completed by agent"
+    },
+    {
+      "id": "US-037",
+      "title": "RSS feed output endpoint",
+      "description": "As a user, I want Signal Watcher to expose its stories as an RSS feed so I can subscribe to it in any feed reader.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add GET /api/export/rss?confidence=&watchlist_id= returning an Atom 1.0 XML feed (Content-Type: application/atom+xml)",
+        "Feed built using stdlib xml.etree.ElementTree — no new dependencies; include feed title, updated, id, and one <entry> per story (title=headline, id=story URL, updated=updated_at, summary=source_count + confidence)",
+        "Default: last 50 stories ordered by updated_at DESC; confidence and watchlist_id params filter correctly",
+        "frontend/app/settings/page.tsx — add RSS section showing the feed URL as a copyable text field (e.g. http://localhost:8000/api/export/rss); no auth required since app is local-only",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 37,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-038",
+      "title": "Obsidian vault export",
+      "description": "As a user, I want to export all stories as a zip of Markdown files formatted for Obsidian so I can import them into my knowledge base.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add POST /api/export/obsidian?watchlist_id=&hours= returning a zip file (Content-Type: application/zip; Content-Disposition: attachment; filename=signal-watcher-vault.zip)",
+        "Each story becomes one .md file named {id}-{slug}.md where slug is the headline lowercased with spaces replaced by hyphens, truncated to 60 chars",
+        "File content: YAML frontmatter (confidence, source_count, first_seen_at, updated_at, watchlist_topics[], entities[]) + blank line + ## headline + blank line + bulleted list of item titles with source name and published_at",
+        "ZIP built using stdlib zipfile — no new dependencies",
+        "frontend/app/settings/page.tsx — add Export section with Obsidian export button; clicking fires POST /api/export/obsidian and triggers browser file download via Blob URL",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 38,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-039",
+      "title": "Source bias profiler",
+      "description": "As a user, I want to see bias metadata (political lean, country of origin, outlet type) for each source in a story so I can judge coverage balance at a glance.",
+      "acceptanceCriteria": [
+        "backend/app/db/init.py — add source_profiles table: (source_name TEXT PRIMARY KEY, lean TEXT, country TEXT, outlet_type TEXT); seed with ~15 common outlets (Reuters=centre/UK/wire, Fox News=right/US/broadcast, etc.); SCHEMA_VERSION bumped, idempotent migration",
+        "backend/app/repository.py — add get_source_profile(source_name: str) -> dict | None",
+        "backend/app/main.py — add GET /api/sources/profiles returning all rows from source_profiles as [{source_name, lean, country, outlet_type}]",
+        "backend/app/main.py — add PUT /api/sources/profiles/{source_name} accepting {lean, country, outlet_type} to allow user edits",
+        "StoryResponse gains source_profiles: list[dict] = []; _row_to_story looks up profiles for each source_name in the story's items",
+        "frontend/components/StoryCard.tsx — when expanded, show each source with a small lean dot (left=blue, centre=grey, right=red) and country flag emoji derived from country code",
+        "frontend/app/settings/page.tsx — add Source Profiles section listing all profiles with inline edit for lean/country/outlet_type",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 39,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-040",
+      "title": "Contradiction detector",
+      "description": "As a user, I want stories where sources make conflicting claims to be flagged, so I can identify contested or contested narratives rather than treating multi-source coverage as consensus.",
+      "acceptanceCriteria": [
+        "backend/app/classifier.py — extend CLASSIFY_PROMPT to also request 'has_contradiction: boolean' and 'contradiction_summary: string | null' in the JSON response",
+        "ClassifyResultDict gains has_contradiction: bool and contradiction_summary: str | None",
+        "backend/app/db/init.py — idempotent ALTER TABLE stories ADD COLUMN has_contradiction INTEGER NOT NULL DEFAULT 0 and ADD COLUMN contradiction_summary TEXT; SCHEMA_VERSION bumped",
+        "backend/app/repository.py — update_classifier_cache writes the new fields; _row_to_story reads them",
+        "backend/app/models.py — StoryResponse gains has_contradiction: bool = False, contradiction_summary: str | None = None",
+        "frontend/components/StoryCard.tsx — when has_contradiction is true, show a red 'Contradicting sources' badge; tooltip/expand shows contradiction_summary",
+        "Feature is AI mode only — has_contradiction stays false if AI is off",
+        "Existing classifier tests updated for the new JSON shape",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 40,
+      "passes": false,
+      "notes": "AI mode only. Classifier must already be running (US-013 as reference for prompt extension pattern).",
+      "dependsOn": []
+    },
+    {
+      "id": "US-041",
+      "title": "Dead story tracker — cold cases section",
+      "description": "As a user, I want to see stories that peaked at widely_reported and then went silent so I can track situations that stopped being covered.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add GET /api/stories/cold?min_hours=48 returning stories WHERE confidence='widely_reported' AND updated_at < datetime('now', '-' || min_hours || ' hours') ORDER BY updated_at DESC LIMIT 50",
+        "StoryResponse returned as-is (no new fields needed)",
+        "frontend/app/page.tsx — add a collapsible 'Cold cases' section below the main feed list; fetches /api/stories/cold on mount; shows story count in the section header; each story renders as a compact row: headline + 'quiet for Xh' + source count",
+        "Clicking a cold story row opens it in the article reader the same as a normal story",
+        "Section is collapsed by default; state persisted in localStorage key 'sw_cold_open'",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 41,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-042",
+      "title": "Story DNA card — exportable story fingerprint",
+      "description": "As a user, I want to export a structured summary card for any story as Markdown or JSON so I can share or archive it outside the app.",
+      "acceptanceCriteria": [
+        "backend/app/main.py — add GET /api/stories/{id}/card returning { id, headline, confidence, first_seen_at, updated_at, source_count, sources: [str], entities: [{name, type}], watchlist_topics: [str], brief: str | null }; brief is classifier_result.summary if available, else null",
+        "frontend/components/StoryCard.tsx — add an 'Export card' button (shown when story is expanded); clicking opens a modal showing the card fields",
+        "Modal has two copy buttons: 'Copy Markdown' and 'Copy JSON'",
+        "Markdown format: ## {headline} YAML frontmatter block + bulleted source list + entities section",
+        "JSON copy produces the raw card JSON stringified with 2-space indent",
+        "AI brief shown in modal only when classifier_result.summary is present; hidden with no placeholder when AI mode is off",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 42,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-043",
+      "title": "Narrative drift tracker",
+      "description": "As a user, I want stories where the framing has visibly shifted over time to be flagged, so I can spot when coverage pivots from one angle to another.",
+      "acceptanceCriteria": [
+        "backend/app/db/init.py — add story_events table: (id INTEGER PRIMARY KEY, story_id INTEGER REFERENCES stories(id), event_type TEXT NOT NULL, detail TEXT, occurred_at TEXT NOT NULL DEFAULT (datetime('now'))); SCHEMA_VERSION bumped, idempotent migration",
+        "backend/app/repository.py — add record_story_event(story_id, event_type, detail) and get_story_events(story_id) -> list[dict]",
+        "backend/app/pipeline.py — record events for: 'first_seen' (when story created), 'confidence_changed' (when confidence level changes), 'source_added' (each new item)",
+        "backend/app/main.py — add GET /api/stories/{id}/events returning list of events ordered by occurred_at ASC",
+        "backend/app/models.py — StoryResponse gains has_narrative_shift: bool = False; set True if any event with event_type='narrative_shift' exists for the story",
+        "frontend/app/intel/timeline/page.tsx — render a diamond marker on the Gantt bar when has_narrative_shift is true (amber colour, tooltip 'Framing shifted')",
+        "frontend/components/StoryCard.tsx — if has_narrative_shift, show subtle amber banner 'Framing of this story has shifted' when story is expanded",
+        "Narrative shift detection is AI mode only — skip if AI off; has_narrative_shift stays false",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 43,
+      "passes": false,
+      "notes": "",
+      "dependsOn": []
+    },
+    {
+      "id": "US-044",
+      "title": "Semantic memory for AI chat",
+      "description": "As a user, I want the AI chat assistant to remember relevant context from previous sessions so I don't have to re-explain my focus areas every time.",
+      "acceptanceCriteria": [
+        "backend/app/db/init.py — add chat_memory table: (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, embedding TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))); SCHEMA_VERSION bumped, idempotent migration",
+        "backend/app/main.py — POST /api/intel/chat now accepts optional session_id: str; if present and AI mode is on, store each message/response pair in chat_memory with Gemini embeddings",
+        "Before calling Gemini with the user message, retrieve top-5 past exchanges with cosine similarity > 0.75 and inject as a 'memory' block in the system prompt",
+        "Cosine similarity computed with pure Python (no numpy required) over the stored embedding lists",
+        "backend/app/main.py — add DELETE /api/intel/chat/memory that wipes all rows from chat_memory; requires no auth (local-only app)",
+        "frontend/app/intel/chat/page.tsx (or wherever chat lives) — generate a UUID session_id on first load, store in localStorage key 'sw_chat_session', pass as session_id in every chat POST",
+        "frontend/app/settings/page.tsx — add 'Clear chat memory' button that calls DELETE /api/intel/chat/memory and shows confirmation",
+        "Entire feature skipped (no DB writes, no retrieval) when AI mode is off",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/frontend && npx tsc --noEmit passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 44,
+      "passes": false,
+      "notes": "AI mode only. No vector DB needed — table is small enough for linear scan.",
+      "dependsOn": []
+    },
+    {
+      "id": "US-045",
+      "title": "CLI export mode",
+      "description": "As a user, I want a signal-watcher CLI command that exports stories, heatmap, entities and sitrep data to stdout or a file so I can pipe Signal Watcher data into other tools.",
+      "acceptanceCriteria": [
+        "backend/cli.py — new module; entry point registered in pyproject.toml as signal-watcher = 'app.cli:main'",
+        "Implemented with argparse (stdlib only); subcommands: 'export stories', 'export heatmap', 'export entities', 'export sitrep'",
+        "export stories flags: --hours N (default 24), --confidence LEVEL, --watchlist-id ID, --format json|md|csv (default json), --out FILE",
+        "export heatmap flags: --days N (default 7), --format json|csv, --out FILE",
+        "export entities flags: --min-stories N (default 1), --format json|csv, --out FILE",
+        "export sitrep flags: --days N (default 7), --watchlist-id ID (sitrep is AI-mode-only; returns error message if AI off)",
+        "All subcommands call the local FastAPI server at http://127.0.0.1:8000 using httpx (already in venv); if server not reachable: print 'Error: Signal Watcher backend is not running. Start it with: make dev' and exit with code 1",
+        "Markdown format for stories: each story as ## Headline with YAML frontmatter block",
+        "Output goes to stdout by default; --out FILE writes to that path and prints 'Wrote N stories to FILE' to stderr",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run pytest tests/ -q passes",
+        "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
+      ],
+      "priority": 45,
+      "passes": false,
+      "notes": "No frontend changes. Backend must be running when CLI is used.",
+      "dependsOn": []
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-23T17:52:20.657Z"
+    "updatedAt": "2026-12-28T23:52:05.515Z"
   }
 }

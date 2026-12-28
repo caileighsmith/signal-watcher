@@ -1,7 +1,7 @@
 import json
 import logging
-import struct
 import sqlite3
+import struct
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict
 
@@ -1538,6 +1538,35 @@ class Repository:
         d["key_developments"] = json.loads(d["key_developments"])
         d["key_entities"] = json.loads(d["key_entities"])
         return d
+
+    def get_place_coords(self, name: str) -> tuple[float, float] | None:
+        row = self.db.execute(
+            "SELECT lat, lng FROM places WHERE LOWER(name) = LOWER(?)", (name,)
+        ).fetchone()
+        return (row["lat"], row["lng"]) if row else None
+
+    def get_story_map(self) -> list[dict]:
+        rows = self.db.execute(
+            """
+            SELECT s.id AS story_id, s.headline, s.confidence,
+                   p.lat, p.lng, p.name AS place_name
+            FROM stories s
+            JOIN story_entities se ON se.story_id = s.id AND se.type = 'place'
+            JOIN places p ON LOWER(p.name) = LOWER(se.name)
+            ORDER BY s.updated_at DESC
+            """
+        ).fetchall()
+        return [
+            {
+                "story_id": r["story_id"],
+                "headline": r["headline"],
+                "confidence": r["confidence"],
+                "lat": r["lat"],
+                "lng": r["lng"],
+                "place_name": r["place_name"],
+            }
+            for r in rows
+        ]
 
     def get_digest(self, digest_id: int) -> dict | None:
         row = self.db.execute(

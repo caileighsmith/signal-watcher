@@ -25,6 +25,7 @@ const INTEL_LINKS = [
   { href: "/intel/timeline", label: "Timeline" },
   { href: "/intel/heatmap",  label: "Heatmap" },
   { href: "/intel/sitrep",   label: "Sitrep" },
+  { href: "/intel/map",      label: "Map" },
 ];
 
 const BOTTOM_LINKS = [

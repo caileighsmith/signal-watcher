@@ -4,7 +4,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 _conn: sqlite3.Connection | None = None
 _vec_available: bool = False
@@ -207,6 +207,12 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         );
 
         CREATE INDEX IF NOT EXISTS idx_sitreps_generated_at ON sitreps(generated_at);
+
+        CREATE TABLE IF NOT EXISTS places (
+            name TEXT PRIMARY KEY,
+            lat  REAL NOT NULL,
+            lng  REAL NOT NULL
+        );
     """)
     # Seed version if table is empty
     cur = conn.execute("SELECT COUNT(*) FROM schema_version")
@@ -217,6 +223,39 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         conn.execute(
             "INSERT OR IGNORE INTO slack_webhooks (alert_type, url) VALUES (?, '')",
             (_alert_type,),
+        )
+    # Seed major world capitals for geographic story map
+    _CAPITAL_SEEDS = [
+        ("Washington", 38.8951, -77.0364),
+        ("London", 51.5074, -0.1278),
+        ("Paris", 48.8566, 2.3522),
+        ("Berlin", 52.5200, 13.4050),
+        ("Moscow", 55.7558, 37.6176),
+        ("Beijing", 39.9042, 116.4074),
+        ("Tokyo", 35.6762, 139.6503),
+        ("New Delhi", 28.6139, 77.2090),
+        ("Canberra", -35.2802, 149.1310),
+        ("Brasilia", -15.7975, -47.8919),
+        ("Ottawa", 45.4215, -75.6919),
+        ("Ankara", 39.9334, 32.8597),
+        ("Riyadh", 24.7136, 46.6753),
+        ("Nairobi", -1.2921, 36.8219),
+        ("Cairo", 30.0444, 31.2357),
+        ("Buenos Aires", -34.6037, -58.3816),
+        ("Mexico City", 19.4326, -99.1332),
+        ("Seoul", 37.5665, 126.9780),
+        ("Jakarta", -6.2088, 106.8456),
+        ("Kyiv", 50.4501, 30.5234),
+        ("Tehran", 35.6892, 51.3890),
+        ("Islamabad", 33.6844, 73.0479),
+        ("Pretoria", -25.7461, 28.1881),
+        ("Rome", 41.9028, 12.4964),
+        ("Madrid", 40.4168, -3.7038),
+    ]
+    for _name, _lat, _lng in _CAPITAL_SEEDS:
+        conn.execute(
+            "INSERT OR IGNORE INTO places (name, lat, lng) VALUES (?, ?, ?)",
+            (_name, _lat, _lng),
         )
     conn.commit()
 
@@ -541,6 +580,50 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 22")
         conn.commit()
         version = 22
+
+    if version < 23:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS places (
+                name TEXT PRIMARY KEY,
+                lat  REAL NOT NULL,
+                lng  REAL NOT NULL
+            )
+        """)
+        _CAPITAL_SEEDS_23 = [
+            ("Washington", 38.8951, -77.0364),
+            ("London", 51.5074, -0.1278),
+            ("Paris", 48.8566, 2.3522),
+            ("Berlin", 52.5200, 13.4050),
+            ("Moscow", 55.7558, 37.6176),
+            ("Beijing", 39.9042, 116.4074),
+            ("Tokyo", 35.6762, 139.6503),
+            ("New Delhi", 28.6139, 77.2090),
+            ("Canberra", -35.2802, 149.1310),
+            ("Brasilia", -15.7975, -47.8919),
+            ("Ottawa", 45.4215, -75.6919),
+            ("Ankara", 39.9334, 32.8597),
+            ("Riyadh", 24.7136, 46.6753),
+            ("Nairobi", -1.2921, 36.8219),
+            ("Cairo", 30.0444, 31.2357),
+            ("Buenos Aires", -34.6037, -58.3816),
+            ("Mexico City", 19.4326, -99.1332),
+            ("Seoul", 37.5665, 126.9780),
+            ("Jakarta", -6.2088, 106.8456),
+            ("Kyiv", 50.4501, 30.5234),
+            ("Tehran", 35.6892, 51.3890),
+            ("Islamabad", 33.6844, 73.0479),
+            ("Pretoria", -25.7461, 28.1881),
+            ("Rome", 41.9028, 12.4964),
+            ("Madrid", 40.4168, -3.7038),
+        ]
+        for _name, _lat, _lng in _CAPITAL_SEEDS_23:
+            conn.execute(
+                "INSERT OR IGNORE INTO places (name, lat, lng) VALUES (?, ?, ?)",
+                (_name, _lat, _lng),
+            )
+        conn.execute("UPDATE schema_version SET version = 23")
+        conn.commit()
+        version = 23
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
