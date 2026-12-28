@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 
 import type {
   ItemResponse,
@@ -63,6 +64,8 @@ function ConfBars({ conf }: { conf: string }) {
 }
 
 export default function LiveFeedPage() {
+  const searchParams = useSearchParams();
+
   interface SilenceBanner {
     id: string;
     watchlist_id: number;
@@ -165,6 +168,23 @@ export default function LiveFeedPage() {
       })
       .catch(() => setLoadingDetail(false));
   }, [selectedStory?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Handle ?story= deep-link (from chat source citations) ───────
+  useEffect(() => {
+    const rawId = searchParams.get("story");
+    if (!rawId) return;
+    const id = parseInt(rawId, 10);
+    if (isNaN(id)) return;
+    setSelectedId(id);
+    // If the story isn't already in the list, fetch it and inject it so the panel renders
+    setStories((prev) => {
+      if (prev.some((s) => s.id === id)) return prev;
+      api.stories.get(id)
+        .then((d) => setStories((p) => p.some((s) => s.id === id) ? p : [d, ...p]))
+        .catch(() => {});
+      return prev;
+    });
+  }, [searchParams]);
 
   // ── Notifications bootstrap ──────────────────────────────────────
   useEffect(() => {
@@ -866,9 +886,20 @@ export default function LiveFeedPage() {
                         style={{ padding: "11px 0", borderBottom: "1px solid #1c1d20" }}
                       >
                         <div style={{ display: "flex", gap: 12 }}>
-                          <span style={{ flex: 1, minWidth: 0, fontWeight: 500, fontSize: 14 }}>
-                            {item.title}
-                          </span>
+                          {item.url ? (
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              style={{ flex: 1, minWidth: 0, fontWeight: 500, fontSize: 14, color: "inherit" }}
+                            >
+                              {item.title}
+                            </a>
+                          ) : (
+                            <span style={{ flex: 1, minWidth: 0, fontWeight: 500, fontSize: 14 }}>
+                              {item.title}
+                            </span>
+                          )}
                           <span className="s f num">
                             {fmtTime(item.published_at ?? item.seen_at)}
                           </span>
@@ -1097,7 +1128,16 @@ export default function LiveFeedPage() {
                   key={item.id}
                   style={{ padding: "9px 0", borderBottom: "1px solid #1c1d20", fontSize: 14 }}
                 >
-                  {item.source_name} · {fmtTime(item.published_at ?? item.seen_at)}
+                  {item.url ? (
+                    <a href={item.url} target="_blank" rel="noreferrer noopener" style={{ color: "inherit", fontWeight: 500 }}>
+                      {item.title}
+                    </a>
+                  ) : (
+                    <span style={{ fontWeight: 500 }}>{item.title}</span>
+                  )}
+                  <span className="s f" style={{ display: "block", marginTop: 2 }}>
+                    {item.source_name} · {fmtTime(item.published_at ?? item.seen_at)}
+                  </span>
                 </li>
               ))}
             </ul>
