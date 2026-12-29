@@ -5,6 +5,7 @@ import type {
   SitrepListItem,
   SitrepResponse,
   SourceHealth,
+  StoryCardData,
   StoryListResponse,
   StoryResponse,
   StoryWithItems,
@@ -57,6 +58,7 @@ export const api = {
       return get<StoryListResponse>(`/api/stories${qs}`);
     },
     get: (id: number) => get<StoryWithItems>(`/api/stories/${id}`),
+    card: (id: number) => get<StoryCardData>(`/api/stories/${id}/card`),
     cold: (minHours = 48) =>
       get<StoryResponse[]>(`/api/stories/cold?min_hours=${minHours}`),
     exportUrl: (params: Record<string, string>) => {

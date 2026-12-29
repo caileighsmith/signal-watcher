@@ -890,6 +890,42 @@ async def get_story(request: Request, story_id: int) -> StoryWithItems:
     return story
 
 
+def _build_story_card(
+    story: StoryResponse,
+    sources: list[str],
+    watchlist_map: dict[int, str],
+) -> dict[str, Any]:
+    watchlist_topics = [watchlist_map[wid] for wid in story.matched_watchlist_ids if wid in watchlist_map]
+    brief = story.classifier_result.get("summary") if story.classifier_result else None
+    return {
+        "id": story.id,
+        "headline": story.headline,
+        "confidence": story.confidence,
+        "first_seen_at": story.first_seen_at,
+        "updated_at": story.updated_at,
+        "source_count": story.source_count,
+        "sources": sources,
+        "entities": [{"name": e["name"], "type": e["type"]} for e in story.entities],
+        "watchlist_topics": watchlist_topics,
+        "brief": brief,
+    }
+
+
+@app.get("/api/stories/{story_id}/card")
+async def get_story_card(request: Request, story_id: int) -> dict[str, Any]:
+    repo = _repo(request)
+    story = repo.get_story(story_id)
+    if story is None:
+        raise HTTPException(status_code=404, detail="Story not found")
+    source_rows = repo.db.execute(
+        "SELECT DISTINCT source_name FROM items WHERE story_id = ? ORDER BY source_name",
+        (story_id,),
+    ).fetchall()
+    sources = [r["source_name"] for r in source_rows]
+    watchlist_map = {e.id: e.name for e in repo.get_watchlist()}
+    return _build_story_card(story, sources, watchlist_map)
+
+
 # ── Search ─────────────────────────────────────────────────────────────────────
 
 @app.get("/api/search")

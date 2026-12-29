@@ -2,8 +2,9 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 
-import type { ClassifierResult, SourceProfile, StoryEntity, StoryEvent, StoryResponse, StoryWithItems } from "@/lib/types";
+import type { ClassifierResult, SourceProfile, StoryCardData, StoryEntity, StoryEvent, StoryResponse, StoryWithItems } from "@/lib/types";
 import { api } from "@/lib/api";
+import { useAI } from "@/lib/ai-context";
 import { ConfidenceBadge } from "./ConfidenceBadge";
 
 function timeAgo(iso: string): string {
@@ -228,6 +229,139 @@ function AIBadges({ result }: { result: ClassifierResult }) {
   );
 }
 
+function buildCardMarkdown(card: StoryCardData): string {
+  const lines: string[] = [];
+  lines.push(`## ${card.headline}`);
+  lines.push("");
+  lines.push("---");
+  lines.push(`confidence: ${card.confidence}`);
+  lines.push(`first_seen_at: ${card.first_seen_at}`);
+  lines.push(`updated_at: ${card.updated_at}`);
+  lines.push(`source_count: ${card.source_count}`);
+  if (card.watchlist_topics.length > 0) {
+    lines.push("watchlist_topics:");
+    for (const t of card.watchlist_topics) lines.push(`  - ${t}`);
+  }
+  lines.push("---");
+  lines.push("");
+  if (card.sources.length > 0) {
+    lines.push("### Sources");
+    for (const s of card.sources) lines.push(`- ${s}`);
+    lines.push("");
+  }
+  if (card.entities.length > 0) {
+    lines.push("### Entities");
+    for (const e of card.entities) lines.push(`- ${e.type}: ${e.name}`);
+    lines.push("");
+  }
+  if (card.brief) {
+    lines.push("### Brief");
+    lines.push(card.brief);
+  }
+  return lines.join("\n");
+}
+
+function ExportCardModal({
+  card,
+  onClose,
+  aiEnabled,
+}: {
+  card: StoryCardData;
+  onClose: () => void;
+  aiEnabled: boolean;
+}) {
+  const [copiedMd, setCopiedMd] = useState(false);
+  const [copiedJson, setCopiedJson] = useState(false);
+
+  async function copyMd() {
+    await navigator.clipboard.writeText(buildCardMarkdown(card));
+    setCopiedMd(true);
+    setTimeout(() => setCopiedMd(false), 1500);
+  }
+
+  async function copyJson() {
+    await navigator.clipboard.writeText(JSON.stringify(card, null, 2));
+    setCopiedJson(true);
+    setTimeout(() => setCopiedJson(false), 1500);
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="relative w-full max-w-lg rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl">
+        <button
+          onClick={onClose}
+          className="absolute right-3 top-3 text-zinc-500 hover:text-zinc-200 text-lg leading-none"
+          aria-label="Close"
+        >
+          ×
+        </button>
+
+        <p className="mb-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Story DNA</p>
+        <h2 className="mb-3 text-sm font-semibold text-zinc-100 leading-snug">{card.headline}</h2>
+
+        <div className="mb-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-zinc-400">
+          <span>Confidence: <span className="text-zinc-200">{card.confidence}</span></span>
+          <span>Sources: <span className="text-zinc-200">{card.source_count}</span></span>
+          <span className="col-span-2">First seen: <span className="text-zinc-200">{card.first_seen_at}</span></span>
+          <span className="col-span-2">Updated: <span className="text-zinc-200">{card.updated_at}</span></span>
+          {card.watchlist_topics.length > 0 && (
+            <span className="col-span-2">Topics: <span className="text-zinc-200">{card.watchlist_topics.join(", ")}</span></span>
+          )}
+        </div>
+
+        {card.sources.length > 0 && (
+          <div className="mb-3">
+            <p className="mb-1 text-xs font-medium text-zinc-500">Sources</p>
+            <ul className="space-y-0.5">
+              {card.sources.map((s) => (
+                <li key={s} className="text-xs text-zinc-300">· {s}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {card.entities.length > 0 && (
+          <div className="mb-3">
+            <p className="mb-1 text-xs font-medium text-zinc-500">Entities</p>
+            <div className="flex flex-wrap gap-1.5">
+              {card.entities.map((e, i) => (
+                <span key={i} className={`rounded px-2 py-0.5 text-xs font-medium ${ENTITY_STYLES[e.type] ?? "bg-zinc-800 text-zinc-400"}`}>
+                  {e.name}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {aiEnabled && card.brief && (
+          <div className="mb-3">
+            <p className="mb-1 text-xs font-medium text-zinc-500">Brief</p>
+            <p className="text-xs text-zinc-300 leading-relaxed">{card.brief}</p>
+          </div>
+        )}
+
+        <div className="flex gap-2 pt-2 border-t border-zinc-800">
+          <button
+            onClick={() => void copyMd()}
+            className="flex-1 rounded bg-zinc-800 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100 transition-colors"
+          >
+            {copiedMd ? "Copied!" : "Copy Markdown"}
+          </button>
+          <button
+            onClick={() => void copyJson()}
+            className="flex-1 rounded bg-zinc-800 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-700 hover:text-zinc-100 transition-colors"
+          >
+            {copiedJson ? "Copied!" : "Copy JSON"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function StoryCard({
   story,
   watchlistNames,
@@ -238,6 +372,21 @@ export function StoryCard({
   const [expanded, setExpanded] = useState(false);
   const [detail, setDetail] = useState<StoryWithItems | null>(null);
   const [loading, setLoading] = useState(false);
+  const [cardData, setCardData] = useState<StoryCardData | null>(null);
+  const [cardOpen, setCardOpen] = useState(false);
+  const [cardLoading, setCardLoading] = useState(false);
+  const { aiEnabled } = useAI();
+
+  async function openCard() {
+    setCardLoading(true);
+    try {
+      const data = cardData ?? await api.stories.card(story.id);
+      setCardData(data);
+      setCardOpen(true);
+    } finally {
+      setCardLoading(false);
+    }
+  }
 
   async function toggle() {
     if (!expanded && !detail) {
@@ -368,11 +517,28 @@ export function StoryCard({
             </div>
           ))}
           <StoryTimeline events={detail.events} />
+          <div className="pt-2">
+            <button
+              onClick={() => void openCard()}
+              disabled={cardLoading}
+              className="rounded border border-zinc-700 px-3 py-1 text-xs text-zinc-400 hover:border-zinc-500 hover:text-zinc-200 transition-colors disabled:opacity-50"
+            >
+              {cardLoading ? "Loading…" : "Export card"}
+            </button>
+          </div>
         </div>
       )}
 
       {expanded && loading && (
         <p className="mt-3 text-xs text-zinc-500">Loading…</p>
+      )}
+
+      {cardOpen && cardData && (
+        <ExportCardModal
+          card={cardData}
+          onClose={() => setCardOpen(false)}
+          aiEnabled={aiEnabled}
+        />
       )}
     </div>
   );

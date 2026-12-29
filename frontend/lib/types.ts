@@ -201,3 +201,16 @@ export interface WatchlistStats {
   total_stories_7d: number;
   total_items_7d: number;
 }
+
+export interface StoryCardData {
+  id: number;
+  headline: string;
+  confidence: string;
+  first_seen_at: string;
+  updated_at: string;
+  source_count: number;
+  sources: string[];
+  entities: { name: string; type: string }[];
+  watchlist_topics: string[];
+  brief: string | null;
+}
