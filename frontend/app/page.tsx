@@ -46,6 +46,11 @@ function fmtAgo(iso: string): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
+function quietForHours(iso: string): string {
+  const h = Math.floor((Date.now() - new Date(iso).getTime()) / 3_600_000);
+  return `quiet for ${h}h`;
+}
+
 function ConfBars({ conf }: { conf: string }) {
   const cls =
     conf === "widely_reported" ? "bars b3" : conf === "multiple" ? "bars b2" : "bars b1";
@@ -115,6 +120,14 @@ export default function LiveFeedPage() {
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [localTags, setLocalTags] = useState<Record<number, string[]>>({});
   const [draftTag, setDraftTag] = useState("");
+
+  // Cold cases
+  const [coldStories, setColdStories] = useState<StoryResponse[]>([]);
+  const [coldOpen, setColdOpen] = useState(() =>
+    typeof window !== "undefined"
+      ? localStorage.getItem("sw_cold_open") === "true"
+      : false
+  );
 
   // Export modal
   const [showExportModal, setShowExportModal] = useState(false);
@@ -269,6 +282,10 @@ export default function LiveFeedPage() {
       watchlistNamesRef.current = names;
     });
     void fetchTemperature();
+  }, []);
+
+  useEffect(() => {
+    api.stories.cold().then(setColdStories).catch(() => {});
   }, []);
 
   // ── SSE ──────────────────────────────────────────────────────────
@@ -744,6 +761,62 @@ export default function LiveFeedPage() {
                     >
                       {loadingMore ? "Loading…" : "Load more"}
                     </button>
+                  </div>
+                )}
+
+                {/* Cold cases */}
+                {coldStories.length > 0 && (
+                  <div style={{ borderTop: "1px solid #1c1d20", marginTop: 8 }}>
+                    <button
+                      type="button"
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        width: "100%",
+                        padding: "12px 12px 6px",
+                        background: "none",
+                        border: 0,
+                        cursor: "pointer",
+                        textAlign: "left",
+                      }}
+                      onClick={() => {
+                        const next = !coldOpen;
+                        setColdOpen(next);
+                        localStorage.setItem("sw_cold_open", String(next));
+                      }}
+                    >
+                      <h2 style={{ fontSize: 12, fontWeight: 500, color: "#c3c6cc", margin: 0, flex: 1 }}>
+                        Cold cases
+                      </h2>
+                      <span className="s f num">{coldStories.length}</span>
+                      <span className="s f" style={{ marginLeft: 4 }}>{coldOpen ? "▴" : "▾"}</span>
+                    </button>
+                    {coldOpen && (
+                      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                        {coldStories.map((story) => (
+                          <li key={story.id}>
+                            <button
+                              type="button"
+                              className={story.id === (panelStory?.id ?? null) ? "row on" : "row"}
+                              onClick={() => selectStory(story.id)}
+                              style={{ gap: 8 }}
+                            >
+                              <span style={{ flex: 1, minWidth: 0 }}>
+                                <span className="el" style={{ display: "block", fontWeight: 500 }}>
+                                  {story.headline}
+                                </span>
+                                <span className="s f" style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 1 }}>
+                                  {quietForHours(story.updated_at)}
+                                  <span className="f">·</span>
+                                  {story.source_count} {story.source_count === 1 ? "source" : "sources"}
+                                </span>
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 )}
               </>

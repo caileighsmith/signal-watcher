@@ -6,6 +6,7 @@ import type {
   SitrepResponse,
   SourceHealth,
   StoryListResponse,
+  StoryResponse,
   StoryWithItems,
   WatchlistCreate,
   WatchlistEntry,
@@ -56,6 +57,8 @@ export const api = {
       return get<StoryListResponse>(`/api/stories${qs}`);
     },
     get: (id: number) => get<StoryWithItems>(`/api/stories/${id}`),
+    cold: (minHours = 48) =>
+      get<StoryResponse[]>(`/api/stories/cold?min_hours=${minHours}`),
     exportUrl: (params: Record<string, string>) => {
       const qs = new URLSearchParams(params).toString();
       return `/api/stories/export${qs ? "?" + qs : ""}`;

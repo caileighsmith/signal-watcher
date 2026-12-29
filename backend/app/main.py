@@ -90,6 +90,7 @@ from .models import (
     SourceProfileUpdate,
     SourceUpdate,
     StoryListResponse,
+    StoryResponse,
     StoryWithItems,
     TagRequest,
     TrendAlert,
@@ -868,6 +869,17 @@ async def export_obsidian(
         media_type="application/zip",
         headers={"Content-Disposition": "attachment; filename=signal-watcher-vault.zip"},
     )
+
+
+@app.get("/api/stories/cold")
+async def list_cold_stories(
+    request: Request,
+    min_hours: int = 48,
+) -> list[StoryResponse]:
+    if min_hours < 1:
+        min_hours = 1
+    before_iso = (datetime.now(UTC) - timedelta(hours=min_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _repo(request).get_cold_widely_reported_stories(before_iso, limit=50)
 
 
 @app.get("/api/stories/{story_id}", response_model=StoryWithItems)
