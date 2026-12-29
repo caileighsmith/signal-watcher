@@ -342,6 +342,7 @@ class ChatRequest(BaseModel):
     watchlist_id: int | None = None
     top_k: int = 5
     session_id: int | None = None
+    memory_session_id: str | None = None
 
     @field_validator("history")
     @classmethod

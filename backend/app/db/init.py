@@ -4,7 +4,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 
 _conn: sqlite3.Connection | None = None
 _vec_available: bool = False
@@ -222,6 +222,17 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             country     TEXT NOT NULL DEFAULT '',
             outlet_type TEXT NOT NULL DEFAULT ''
         );
+
+        CREATE TABLE IF NOT EXISTS chat_memory (
+            id         INTEGER PRIMARY KEY,
+            session_id TEXT    NOT NULL,
+            role       TEXT    NOT NULL,
+            content    TEXT    NOT NULL,
+            embedding  TEXT,
+            created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_chat_memory_session_id ON chat_memory(session_id);
     """)
     # Seed version if table is empty
     cur = conn.execute("SELECT COUNT(*) FROM schema_version")
@@ -714,6 +725,24 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 26")
         conn.commit()
         version = 26
+
+    if version < 27:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS chat_memory (
+                id         INTEGER PRIMARY KEY,
+                session_id TEXT    NOT NULL,
+                role       TEXT    NOT NULL,
+                content    TEXT    NOT NULL,
+                embedding  TEXT,
+                created_at TEXT    NOT NULL DEFAULT (datetime('now'))
+            )
+        """)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_memory_session_id ON chat_memory(session_id)"
+        )
+        conn.execute("UPDATE schema_version SET version = 27")
+        conn.commit()
+        version = 27
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

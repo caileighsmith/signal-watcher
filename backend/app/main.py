@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import logging.config
+import math
 import os
 import xml.etree.ElementTree as ET
 import zipfile
@@ -28,6 +29,7 @@ from .classifier import (
     SITREP_PROMPT,
     build_chat_context,
     build_history_section,
+    build_memory_section,
     get_provider,
     parse_digest_response,
     parse_entity_brief_response,
@@ -107,6 +109,16 @@ from .repository import Repository
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger(__name__)
+
+
+def _cosine_sim(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    mag_a = math.sqrt(sum(x * x for x in a))
+    mag_b = math.sqrt(sum(y * y for y in b))
+    if mag_a == 0.0 or mag_b == 0.0:
+        return 0.0
+    return dot / (mag_a * mag_b)
+
 
 # ── Global state ───────────────────────────────────────────────────────────────
 
@@ -1885,12 +1897,35 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
             story = repo.get_story(src["id"])
             src["entities"] = story.entities if story else []
 
+    # Retrieve relevant semantic memories from past sessions
+    memory_pairs: list[dict[str, str]] = []
+    query_embedding: list[float] | None = None
+    if body.memory_session_id and embed_provider is not None:
+        try:
+            query_embedding = await embed_provider.embed(body.message)
+            past_user_msgs = repo.get_all_chat_memory_user_messages()
+            scored: list[tuple[float, dict]] = []
+            for msg in past_user_msgs:
+                stored_emb: list[float] = json.loads(msg["embedding"])
+                sim = _cosine_sim(query_embedding, stored_emb)
+                if sim > 0.75:
+                    scored.append((sim, msg))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            for _, msg in scored[:5]:
+                assistant_reply = repo.get_chat_memory_assistant_after(msg["id"], msg["session_id"])
+                if assistant_reply:
+                    memory_pairs.append({"q": msg["content"], "a": assistant_reply})
+        except Exception as exc:
+            log.warning("chat memory retrieval failed: %s", exc)
+
     context = build_chat_context(raw_sources)
     history_section = build_history_section([m.model_dump() for m in body.history])
+    memory_section = build_memory_section(memory_pairs)
 
     prompt = CHAT_PROMPT.format(
         story_count=len(raw_sources),
         context=context,
+        memory_section=memory_section,
         history_section=history_section,
         question=body.message,
     )
@@ -1929,6 +1964,21 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
         retrieval_method=retrieval_method,
     )
 
+    # Persist to semantic memory (if memory_session_id provided)
+    if body.memory_session_id:
+        repo.store_chat_memory(
+            body.memory_session_id,
+            "user",
+            body.message,
+            query_embedding,
+        )
+        repo.store_chat_memory(
+            body.memory_session_id,
+            "assistant",
+            reply.strip(),
+            None,
+        )
+
     return ChatResponse(
         reply=reply.strip(),
         sources=sources,
@@ -1936,6 +1986,12 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
         story_count=len(raw_sources),
         session_id=session_id,
     )
+
+
+@app.delete("/api/intel/chat/memory")
+async def clear_chat_memory(request: Request) -> dict[str, str]:
+    _repo(request).clear_chat_memory()
+    return {"status": "cleared"}
 
 
 # ── Demo / test injection ──────────────────────────────────────────────────────

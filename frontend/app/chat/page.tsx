@@ -65,6 +65,7 @@ export default function ChatPage() {
   const [aiEnabled, setAiEnabled] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<number | null>(null);
+  const [memorySessionId, setMemorySessionId] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -73,6 +74,17 @@ export default function ChatPage() {
       .then((r) => r.json())
       .then(setSessions)
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const stored = localStorage.getItem("sw_chat_session");
+    if (stored) {
+      setMemorySessionId(stored);
+    } else {
+      const id = crypto.randomUUID();
+      localStorage.setItem("sw_chat_session", id);
+      setMemorySessionId(id);
+    }
   }, []);
 
   useEffect(() => {
@@ -144,6 +156,7 @@ export default function ChatPage() {
             watchlist_id: watchlistId ? Number(watchlistId) : null,
             top_k: 5,
             session_id: currentSessionId,
+            memory_session_id: memorySessionId || undefined,
           }),
         });
         if (!res.ok) {
@@ -189,7 +202,7 @@ export default function ChatPage() {
         setTimeout(() => textareaRef.current?.focus(), 50);
       }
     },
-    [messages, sending, watchlistId, currentSessionId, loadSessions]
+    [messages, sending, watchlistId, currentSessionId, memorySessionId, loadSessions]
   );
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {

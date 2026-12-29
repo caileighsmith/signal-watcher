@@ -1504,6 +1504,42 @@ class Repository:
         self.db.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
         self.db.commit()
 
+    # ── Semantic chat memory ───────────────────────────────────────────
+
+    def store_chat_memory(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        embedding: list[float] | None = None,
+    ) -> None:
+        now = _now_iso()
+        self.db.execute(
+            "INSERT INTO chat_memory (session_id, role, content, embedding, created_at) VALUES (?, ?, ?, ?, ?)",
+            (session_id, role, content, json.dumps(embedding) if embedding is not None else None, now),
+        )
+        self.db.commit()
+
+    def get_all_chat_memory_user_messages(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT id, session_id, content, embedding FROM chat_memory "
+            "WHERE role = 'user' AND embedding IS NOT NULL"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_chat_memory_assistant_after(self, user_msg_id: int, session_id: str) -> str | None:
+        row = self.db.execute(
+            "SELECT content FROM chat_memory "
+            "WHERE session_id = ? AND role = 'assistant' AND id > ? "
+            "ORDER BY id ASC LIMIT 1",
+            (session_id, user_msg_id),
+        ).fetchone()
+        return row[0] if row else None
+
+    def clear_chat_memory(self) -> None:
+        self.db.execute("DELETE FROM chat_memory")
+        self.db.commit()
+
     # ── Digest history ────────────────────────────────────────────────
 
     def save_digest(self, generated_at: str, topics: list) -> int:

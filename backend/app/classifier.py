@@ -393,7 +393,7 @@ Never speculate beyond what the stories say. Plain text only, no markdown, no bu
 
 STORIES IN DATABASE ({story_count} retrieved, ranked by relevance):
 {context}
-{history_section}
+{memory_section}{history_section}
 USER: {question}
 ASSISTANT:"""
 
@@ -417,3 +417,14 @@ def build_history_section(history: list[dict[str, str]]) -> str:
         role = "USER" if msg.get("role") == "user" else "ASSISTANT"
         lines.append(f"{role}: {msg.get('content', '')}")
     return "\nCONVERSATION HISTORY:\n" + "\n".join(lines) + "\n"
+
+
+def build_memory_section(memory_pairs: list[dict[str, str]]) -> str:
+    if not memory_pairs:
+        return ""
+    lines = ["MEMORY (relevant exchanges from previous sessions):"]
+    for pair in memory_pairs:
+        lines.append(f"Q: {pair['q']}")
+        lines.append(f"A: {pair['a']}")
+        lines.append("---")
+    return "\n".join(lines) + "\n"

@@ -81,6 +81,7 @@ export default function SettingsPage() {
   const [aiTestResponse, setAiTestResponse] = useState<string | null>(null);
 
   const [obsidianStatus, setObsidianStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [clearMemoryStatus, setClearMemoryStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
 
   const [sourceProfiles, setSourceProfiles] = useState<SourceProfile[]>([]);
   const [profileDrafts, setProfileDrafts] = useState<Record<string, SourceProfile>>({});
@@ -211,6 +212,18 @@ export default function SettingsPage() {
       setPruneStatus("saved");
       setTimeout(() => setPruneStatus("idle"), 2000);
     } catch { setPruneStatus("error"); }
+  }
+
+  async function clearChatMemory() {
+    setClearMemoryStatus("loading");
+    try {
+      const res = await fetch("/api/intel/chat/memory", { method: "DELETE" });
+      if (!res.ok) throw new Error("failed");
+      setClearMemoryStatus("done");
+      setTimeout(() => setClearMemoryStatus("idle"), 3000);
+    } catch {
+      setClearMemoryStatus("error");
+    }
   }
 
   async function exportObsidian() {
@@ -363,6 +376,29 @@ export default function SettingsPage() {
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <button onClick={() => void saveEmbeddingSettings()} disabled={embedStatus === "saving"} className="btn-accent" style={{ height: 32, padding: "0 16px", fontSize: 13 }}>Save</button>
               <SaveStatus status={embedStatus} />
+            </div>
+          </PlaneSection>
+
+          <PlaneSection title="Chat Memory">
+            <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "0 0 12px" }}>
+              The AI chat stores past exchanges so it can recall relevant context across sessions.
+              Clearing removes all stored memory — the chat itself is unaffected.
+            </p>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <button
+                onClick={() => void clearChatMemory()}
+                disabled={clearMemoryStatus === "loading"}
+                className="btn-ghost"
+                style={{ height: 32, padding: "0 14px", fontSize: 13 }}
+              >
+                {clearMemoryStatus === "loading" ? "Clearing…" : "Clear chat memory"}
+              </button>
+              {clearMemoryStatus === "done" && (
+                <span style={{ fontSize: 12, color: "#7fa3a8" }}>Memory cleared</span>
+              )}
+              {clearMemoryStatus === "error" && (
+                <span style={{ fontSize: 12, color: "var(--danger-text)" }}>Error clearing</span>
+              )}
             </div>
           </PlaneSection>
 
