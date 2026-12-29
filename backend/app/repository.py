@@ -103,6 +103,35 @@ DEFAULT_SETTINGS: dict[str, Any] = {
                 {"name": "Inside Climate News", "url": "https://insideclimatenews.org/feed/"},
                 # Crypto / digital assets
                 {"name": "CoinDesk", "url": "https://www.coindesk.com/arc/outboundfeeds/rss/"},
+                # Wire services
+                {"name": "Reuters", "url": "https://feeds.reuters.com/reuters/topNews"},
+                {"name": "VOA News", "url": "https://www.voanews.com/api/z-oqpqr-iqq-iqhqqq/feed.rss"},
+                # US news / politics
+                {"name": "Axios", "url": "https://api.axios.com/feed/"},
+                {"name": "Washington Post", "url": "https://feeds.washingtonpost.com/rss/world"},
+                {"name": "New York Times World", "url": "https://rss.nytimes.com/services/xml/rss/nyt/World.xml"},
+                # Asia-Pacific
+                {"name": "South China Morning Post", "url": "https://www.scmp.com/rss/91/feed"},
+                {"name": "The Hindu", "url": "https://www.thehindu.com/feeder/default.rss"},
+                {"name": "Dawn", "url": "https://www.dawn.com/feeds/home"},
+                {"name": "ABC Australia", "url": "https://www.abc.net.au/news/feed/51120/rss.xml"},
+                {"name": "CBC Canada", "url": "https://www.cbc.ca/cmlink/rss-world"},
+                # Europe / Middle East
+                {"name": "Euronews", "url": "https://www.euronews.com/rss"},
+                {"name": "Jerusalem Post", "url": "https://www.jpost.com/rss/rssfeedsheadlines.aspx"},
+                # Geopolitics / foreign affairs
+                {"name": "The Diplomat", "url": "https://thediplomat.com/feed/"},
+                {"name": "Foreign Policy", "url": "https://foreignpolicy.com/feed/"},
+                # Digital rights / tech policy
+                {"name": "EFF", "url": "https://www.eff.org/rss/updates.xml"},
+                {"name": "Reason", "url": "https://reason.com/feed/"},
+                # Official government / inter-governmental
+                {"name": "NATO", "url": "https://www.nato.int/cps/en/natolive/news.xml"},
+                {"name": "State Department", "url": "https://www.state.gov/rss-feeds/press-releases/"},
+                {"name": "EPA", "url": "https://www.epa.gov/feeds/epa-news.rss"},
+                # Accountability / watchdog
+                {"name": "ACLU", "url": "https://www.aclu.org/rss/aclu-news"},
+                {"name": "National Security Archive", "url": "https://nsarchive.gwu.edu/news/feed"},
             ],
         },
         "google_news": {"enabled": True, "poll_interval": 300, "feeds": []},
@@ -113,6 +142,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "github": {"enabled": True, "poll_interval": 600, "feeds": []},
         "sec_edgar": {"enabled": True, "poll_interval": 600, "feeds": []},
         "courtlistener": {"enabled": True, "poll_interval": 900, "feeds": []},
+        "gdelt": {"enabled": True, "poll_interval": 900, "feeds": []},
     },
 }
 
@@ -191,6 +221,35 @@ SOURCE_TRUST: dict[str, float] = {
     "Inside Climate News": 0.80,
     # Crypto
     "CoinDesk": 0.72,
+    # Wire services (new)
+    "Reuters": 1.0,
+    "VOA News": 0.82,
+    # US news (new)
+    "Axios": 0.80,
+    "Washington Post": 0.85,
+    "New York Times World": 0.88,
+    # Asia-Pacific (new)
+    "South China Morning Post": 0.75,
+    "The Hindu": 0.75,
+    "Dawn": 0.72,
+    "ABC Australia": 0.85,
+    "CBC Canada": 0.85,
+    # Europe / Middle East (new)
+    "Euronews": 0.80,
+    "Jerusalem Post": 0.72,
+    # Geopolitics (new)
+    "The Diplomat": 0.82,
+    "Foreign Policy": 0.82,
+    # Digital rights (new)
+    "EFF": 0.82,
+    "Reason": 0.70,
+    # Government (new)
+    "NATO": 0.90,
+    "State Department": 0.88,
+    "EPA": 0.90,
+    # Accountability (new)
+    "ACLU": 0.80,
+    "National Security Archive": 0.88,
 }
 
 

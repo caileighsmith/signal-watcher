@@ -44,6 +44,9 @@ from .collectors.bluesky import BlueskyCollector
 from .collectors.courtlistener import SOURCE_DISPLAY as CL_DISPLAY
 from .collectors.courtlistener import SOURCE_ID as CL_ID
 from .collectors.courtlistener import CourtListenerCollector
+from .collectors.gdelt import SOURCE_DISPLAY as GDELT_DISPLAY
+from .collectors.gdelt import SOURCE_ID as GDELT_ID
+from .collectors.gdelt import GDELTCollector
 from .collectors.github import SOURCE_DISPLAY as GITHUB_DISPLAY
 from .collectors.github import SOURCE_ID as GITHUB_ID
 from .collectors.github import GitHubCollector
@@ -134,6 +137,7 @@ _health_registry: dict[str, SourceHealth] = {
     WIKIPEDIA_ID: SourceHealth(source_id=WIKIPEDIA_ID, source_name=WIKIPEDIA_DISPLAY, poll_interval=90),
     EDGAR_ID: SourceHealth(source_id=EDGAR_ID, source_name=EDGAR_DISPLAY, poll_interval=600, enabled=False),
     CL_ID: SourceHealth(source_id=CL_ID, source_name=CL_DISPLAY, poll_interval=900),
+    GDELT_ID: SourceHealth(source_id=GDELT_ID, source_name=GDELT_DISPLAY, poll_interval=900),
 }
 
 _collector_tasks_by_id: dict[str, asyncio.Task[None]] = {}
@@ -304,6 +308,19 @@ async def start_collector(
             name="courtlistener_collector",
         )
         log.info("CourtListener collector started, interval=%ds", health.poll_interval)
+        return task
+
+    if source_id == GDELT_ID:
+        gdelt_cfg = settings.sources.get(GDELT_ID, {})
+        health = _health_registry[GDELT_ID]
+        health.enabled = True
+        health.poll_interval = int(gdelt_cfg.get("poll_interval", 900))
+        gdelt_collector = GDELTCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            gdelt_collector.run(health.poll_interval),
+            name="gdelt_collector",
+        )
+        log.info("GDELT collector started, interval=%ds", health.poll_interval)
         return task
 
     if source_id == EDGAR_ID:
@@ -574,7 +591,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.embed_provider = embed_provider
 
     if not config.demo_mode:
-        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, GITHUB_ID, MASTODON_ID, WIKIPEDIA_ID, EDGAR_ID, CL_ID):
+        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, GITHUB_ID, MASTODON_ID, WIKIPEDIA_ID, EDGAR_ID, CL_ID, GDELT_ID):
             src_cfg = settings.sources.get(src_id, {})
             if src_cfg.get("enabled", True):
                 task = await start_collector(src_id, settings, pipeline, repo)
