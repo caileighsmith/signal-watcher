@@ -4,7 +4,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 _conn: sqlite3.Connection | None = None
 _vec_available: bool = False
@@ -79,7 +79,9 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             trust_score             REAL    NOT NULL DEFAULT 0,
             slack_thread_ts         TEXT,
             is_embargo_release      INTEGER NOT NULL DEFAULT 0,
-            source_diversity        REAL    NOT NULL DEFAULT 1
+            source_diversity        REAL    NOT NULL DEFAULT 1,
+            has_contradiction       INTEGER NOT NULL DEFAULT 0,
+            contradiction_summary   TEXT
         );
 
         CREATE INDEX IF NOT EXISTS idx_stories_updated_at ON stories(updated_at);
@@ -689,6 +691,20 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 24")
         conn.commit()
         version = 24
+
+    if version < 25:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(stories)").fetchall()}
+        if "has_contradiction" not in existing:
+            conn.execute(
+                "ALTER TABLE stories ADD COLUMN has_contradiction INTEGER NOT NULL DEFAULT 0"
+            )
+        if "contradiction_summary" not in existing:
+            conn.execute(
+                "ALTER TABLE stories ADD COLUMN contradiction_summary TEXT"
+            )
+        conn.execute("UPDATE schema_version SET version = 25")
+        conn.commit()
+        version = 25
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

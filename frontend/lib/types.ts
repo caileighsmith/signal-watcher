@@ -73,6 +73,8 @@ export interface StoryResponse {
   source_diversity: number;
   tags: string[];
   source_profiles: SourceProfile[];
+  has_contradiction: boolean;
+  contradiction_summary: string | null;
 }
 
 export interface StoryEvent {

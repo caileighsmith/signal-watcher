@@ -144,6 +144,8 @@ async def test_ai_classifier_parses_valid_json():
         "reason": "Direct Fed policy announcement.",
         "entities": [{"name": "Federal Reserve", "type": "org"}, {"name": "Washington", "type": "place"}],
         "key_quote": "We remain committed to restoring price stability.",
+        "has_contradiction": False,
+        "contradiction_summary": None,
     })
     mock_provider = AsyncMock()
     mock_provider.complete = AsyncMock(return_value=payload)
@@ -157,6 +159,28 @@ async def test_ai_classifier_parses_valid_json():
     assert result.entities[0] == {"name": "Federal Reserve", "type": "org"}
     assert result.entities[1] == {"name": "Washington", "type": "place"}
     assert result.key_quote == "We remain committed to restoring price stability."
+    assert result.has_contradiction is False
+    assert result.contradiction_summary is None
+
+
+@pytest.mark.asyncio
+async def test_ai_classifier_parses_contradiction():
+    payload = json.dumps({
+        "relevant": True,
+        "intent": "breaking",
+        "credibility": "medium",
+        "reason": "Sources disagree on casualty figures.",
+        "entities": [],
+        "key_quote": None,
+        "has_contradiction": True,
+        "contradiction_summary": "Reuters reports 12 dead while AP reports 7 dead.",
+    })
+    mock_provider = AsyncMock()
+    mock_provider.complete = AsyncMock(return_value=payload)
+
+    result = await AIClassifier(mock_provider).classify(_dummy_story(), _dummy_entry())
+    assert result.has_contradiction is True
+    assert result.contradiction_summary == "Reuters reports 12 dead while AP reports 7 dead."
 
 
 @pytest.mark.asyncio
@@ -168,12 +192,16 @@ async def test_ai_classifier_key_quote_null():
         "reason": "Analysis of rate policy.",
         "entities": [],
         "key_quote": None,
+        "has_contradiction": False,
+        "contradiction_summary": None,
     })
     mock_provider = AsyncMock()
     mock_provider.complete = AsyncMock(return_value=payload)
 
     result = await AIClassifier(mock_provider).classify(_dummy_story(), _dummy_entry())
     assert result.key_quote is None
+    assert result.has_contradiction is False
+    assert result.contradiction_summary is None
 
 
 @pytest.mark.asyncio
@@ -190,6 +218,8 @@ async def test_ai_classifier_key_quote_missing_defaults_null():
 
     result = await AIClassifier(mock_provider).classify(_dummy_story(), _dummy_entry())
     assert result.key_quote is None
+    assert result.has_contradiction is False
+    assert result.contradiction_summary is None
 
 
 @pytest.mark.asyncio
@@ -303,6 +333,7 @@ async def test_pipeline_ai_mode_classifies_at_min_sources():
     mock_provider.complete = AsyncMock(return_value=json.dumps({
         "relevant": True, "intent": "analysis", "credibility": "high",
         "reason": "Direct Fed rate announcement.", "entities": [], "key_quote": None,
+        "has_contradiction": False, "contradiction_summary": None,
     }))
 
     events: list[tuple[str, object]] = []
@@ -356,6 +387,7 @@ async def test_reclassification_on_source_count_growth():
         return json.dumps({
             "relevant": True, "intent": "breaking", "credibility": "high",
             "reason": f"Classification call #{call_count}.", "entities": [], "key_quote": None,
+            "has_contradiction": False, "contradiction_summary": None,
         })
 
     mock_provider = AsyncMock()

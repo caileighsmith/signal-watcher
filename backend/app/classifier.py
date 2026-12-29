@@ -24,13 +24,15 @@ log = logging.getLogger(__name__)
 # ── Output schema ──────────────────────────────────────────────────────────────
 
 class ClassifyResultDict:
-    def __init__(self, relevant: bool, intent: str, credibility: str, reason: str, entities: list[dict] | None = None, key_quote: str | None = None) -> None:
+    def __init__(self, relevant: bool, intent: str, credibility: str, reason: str, entities: list[dict] | None = None, key_quote: str | None = None, has_contradiction: bool = False, contradiction_summary: str | None = None) -> None:
         self.relevant = relevant
         self.intent = intent
         self.credibility = credibility
         self.reason = reason
         self.entities: list[dict] = entities or []
         self.key_quote = key_quote
+        self.has_contradiction = has_contradiction
+        self.contradiction_summary = contradiction_summary
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -40,6 +42,8 @@ class ClassifyResultDict:
             "reason": self.reason,
             "entities": self.entities,
             "key_quote": self.key_quote,
+            "has_contradiction": self.has_contradiction,
+            "contradiction_summary": self.contradiction_summary,
         }
 
 
@@ -118,7 +122,9 @@ Classify this story and respond with ONLY valid JSON in this exact shape:
   "credibility": "high" | "medium" | "low",
   "reason": "one sentence explanation",
   "entities": [{{"name": "entity name", "type": "person|org|place"}}],
-  "key_quote": "the single most newsworthy direct quote from the body, or null if none"
+  "key_quote": "the single most newsworthy direct quote from the body, or null if none",
+  "has_contradiction": true or false,
+  "contradiction_summary": "one sentence describing the conflicting claims, or null if none"
 }}
 
 Rules:
@@ -127,6 +133,8 @@ Rules:
 - credibility=high requires multiple independent non-social sources
 - entities: extract named people, organisations, and places mentioned; use type "person", "org", or "place"; always use the full official name and expand all acronyms and abbreviations (e.g. "Donald Trump" not "Trump"; "Turning Point USA" not "TPUSA"; "World Health Organization" not "WHO"; "Federal Bureau of Investigation" not "FBI"; "United Kingdom" not "UK"); if an entity matches or is an alias of one in the Known Entities list above, use that exact name; if the full expansion of an unknown acronym is unclear, keep it as-is
 - key_quote: a verbatim direct quote from the body excerpt (not a paraphrase); null if no direct quote is present
+- has_contradiction: true if different sources in this story make directly conflicting factual claims (e.g. different casualty counts, contradictory attributions, opposite outcomes); false otherwise
+- contradiction_summary: if has_contradiction=true, one sentence summarising the specific conflict; null if has_contradiction=false
 - Never include anything outside the JSON object
 """
 
@@ -173,6 +181,8 @@ class AIClassifier:
             entities = [e for e in raw_entities if isinstance(e, dict)]
             raw_quote = data.get("key_quote")
             key_quote = str(raw_quote) if raw_quote is not None and str(raw_quote).strip() else None
+            raw_contradiction_summary = data.get("contradiction_summary")
+            contradiction_summary = str(raw_contradiction_summary) if raw_contradiction_summary is not None and str(raw_contradiction_summary).strip() else None
             return ClassifyResultDict(
                 relevant=bool(data.get("relevant", True)),
                 intent=str(data.get("intent", "")),
@@ -180,6 +190,8 @@ class AIClassifier:
                 reason=str(data.get("reason", "")),
                 entities=entities,
                 key_quote=key_quote,
+                has_contradiction=bool(data.get("has_contradiction", False)),
+                contradiction_summary=contradiction_summary,
             )
         except Exception as exc:
             log.warning("classify error: %s", exc)

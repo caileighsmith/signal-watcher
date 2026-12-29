@@ -819,9 +819,10 @@
         "cd /Users/caillouleigh-smith/Desktop/ai-apps/whatsGoingOn/backend && uv run ruff check app/ tests/ passes"
       ],
       "priority": 40,
-      "passes": false,
+      "passes": true,
       "notes": "AI mode only. Classifier must already be running (US-013 as reference for prompt extension pattern).",
-      "dependsOn": []
+      "dependsOn": [],
+      "completionNotes": "Completed by agent"
     },
     {
       "id": "US-041",
@@ -930,6 +931,6 @@
     }
   ],
   "metadata": {
-    "updatedAt": "2026-12-29T00:08:26.417Z"
+    "updatedAt": "2026-12-29T00:13:58.122Z"
   }
 }

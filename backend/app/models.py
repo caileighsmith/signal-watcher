@@ -92,6 +92,8 @@ class StoryResponse(BaseModel):
     story_type: str = "news"
     social_count: int = 0
     source_profiles: list[dict] = []
+    has_contradiction: bool = False
+    contradiction_summary: str | None = None
 
 
 class StoryWithItems(StoryResponse):

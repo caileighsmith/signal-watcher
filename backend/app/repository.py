@@ -300,6 +300,8 @@ def _row_to_story(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> S
         story_type=row["story_type"] if "story_type" in row.keys() else "news",
         social_count=row["social_count"] if "social_count" in row.keys() else 0,
         source_profiles=source_profiles,
+        has_contradiction=bool(row["has_contradiction"]) if "has_contradiction" in row.keys() else False,
+        contradiction_summary=row["contradiction_summary"] if "contradiction_summary" in row.keys() else None,
     )
 
 
@@ -656,8 +658,8 @@ class Repository:
 
     def update_classifier_cache(self, story_id: int, result: dict[str, Any], source_count: int | None = None) -> None:
         self.db.execute(
-            "UPDATE stories SET classifier_cache = ?, classifier_source_count = ? WHERE id = ?",
-            (json.dumps(result), source_count, story_id),
+            "UPDATE stories SET classifier_cache = ?, classifier_source_count = ?, has_contradiction = ?, contradiction_summary = ? WHERE id = ?",
+            (json.dumps(result), source_count, int(bool(result.get("has_contradiction", False))), result.get("contradiction_summary"), story_id),
         )
         self.db.execute("DELETE FROM story_entities WHERE story_id = ?", (story_id,))
 

@@ -295,6 +295,14 @@ export function StoryCard({
             low diversity
           </span>
         )}
+        {story.has_contradiction && (
+          <span
+            className="rounded bg-red-900/60 px-2 py-0.5 text-xs text-red-300"
+            title={story.contradiction_summary ?? undefined}
+          >
+            Contradicting sources
+          </span>
+        )}
         <span className="ml-auto text-xs text-zinc-500">{timeAgo(story.updated_at)}</span>
       </div>
 
@@ -323,6 +331,11 @@ export function StoryCard({
 
       {expanded && detail && (
         <div className="mt-3 space-y-2 border-t border-zinc-800 pt-3">
+          {detail.has_contradiction && detail.contradiction_summary && (
+            <p className="rounded bg-red-900/20 px-3 py-2 text-xs text-red-300">
+              <span className="font-medium">Source conflict:</span> {detail.contradiction_summary}
+            </p>
+          )}
           <SourceBiasChips profiles={detail.source_profiles ?? []} />
           {detail.items.map((item) => (
             <div key={item.id} className="text-xs">
