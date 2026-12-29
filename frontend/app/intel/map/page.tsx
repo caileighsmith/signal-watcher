@@ -94,80 +94,43 @@ export default function MapPage() {
   }, []);
 
   return (
-    <div>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          marginBottom: 16,
-        }}
-      >
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>Story Map</h1>
+    <>
+      <div className="bar">
+        <h1>Story Map</h1>
         {!loading && !error && (
-          <span style={{ color: "var(--ink-muted)", fontSize: 13 }}>
-            {count} {count === 1 ? "story" : "stories"} placed
-          </span>
+          <span className="s f">{count} {count === 1 ? "story" : "stories"} placed</span>
         )}
-      </div>
-
-      {/* Legend */}
-      <div
-        style={{
-          display: "flex",
-          gap: 16,
-          marginBottom: 12,
-          fontSize: 12,
-          color: "var(--ink-muted)",
-        }}
-      >
-        {(
-          [
-            ["unconfirmed", "Unconfirmed"],
-            ["multiple", "Multiple sources"],
-            ["widely_reported", "Widely reported"],
-          ] as const
-        ).map(([key, label]) => (
-          <span key={key} style={{ display: "flex", alignItems: "center", gap: 5 }}>
-            <span
-              style={{
-                display: "inline-block",
-                width: 10,
-                height: 10,
-                borderRadius: "50%",
-                background: CONF_COLOR[key],
-                border: "1.5px solid #1a1b1e",
-                flexShrink: 0,
-              }}
-            />
-            {label}
+        <span className="sp" />
+        {(["unconfirmed", "multiple", "widely_reported"] as const).map((key) => (
+          <span key={key} style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+            <span style={{ display: "inline-block", width: 9, height: 9, borderRadius: "50%", background: CONF_COLOR[key], border: "1.5px solid #1a1b1e", flexShrink: 0 }} />
+            <span className="s f">{{ unconfirmed: "Unconfirmed", multiple: "Multiple", widely_reported: "Widely reported" }[key]}</span>
           </span>
         ))}
       </div>
 
-      {error && (
-        <p style={{ color: "var(--ink-muted)" }}>Failed to load map data: {error}</p>
-      )}
-
-      <div
-        ref={containerRef}
-        style={{
-          width: "100%",
-          height: 520,
-          borderRadius: "var(--r-panel)",
-          overflow: "hidden",
-          background: "#17181b",
-          opacity: loading ? 0 : 1,
-          transition: "opacity 0.3s",
-        }}
-      />
-
-      {loading && !error && (
-        <p style={{ color: "var(--ink-muted)", marginTop: 8, fontSize: 13 }}>
-          Loading map…
-        </p>
-      )}
-    </div>
+      <div className="scroll" style={{ flex: 1, padding: 20 }}>
+        {error && (
+          <p className="m s">Failed to load map data: {error}</p>
+        )}
+        {loading && !error && (
+          <p className="m s">Loading map…</p>
+        )}
+        <div
+          ref={containerRef}
+          style={{
+            width: "100%",
+            height: "calc(100vh - 120px)",
+            minHeight: 400,
+            borderRadius: 8,
+            overflow: "hidden",
+            background: "#17181b",
+            opacity: loading ? 0 : 1,
+            transition: "opacity 0.3s",
+          }}
+        />
+      </div>
+    </>
   );
 }
 

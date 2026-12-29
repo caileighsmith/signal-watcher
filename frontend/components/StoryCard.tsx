@@ -49,7 +49,7 @@ const EVENT_DOT: Record<string, string> = {
   classified: "bg-purple-500",
 };
 
-const LEAN_DOT: Record<string, string> = {
+export const LEAN_DOT: Record<string, string> = {
   left: "bg-blue-500",
   "centre-left": "bg-blue-400",
   centre: "bg-zinc-400",
@@ -57,7 +57,7 @@ const LEAN_DOT: Record<string, string> = {
   right: "bg-red-500",
 };
 
-function countryFlag(code: string): string {
+export function countryFlag(code: string): string {
   if (!code || code.length !== 2) return "";
   return Array.from(code.toUpperCase())
     .map((c) => String.fromCodePoint(0x1f1e6 - 65 + c.charCodeAt(0)))
@@ -261,7 +261,7 @@ function buildCardMarkdown(card: StoryCardData): string {
   return lines.join("\n");
 }
 
-function ExportCardModal({
+export function ExportCardModal({
   card,
   onClose,
   aiEnabled,

@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 
 import type {
   ItemResponse,
+  SourceProfile,
+  StoryCardData,
   StoryResponse,
   StoryWithItems,
   WatchlistEntry,
@@ -12,6 +14,7 @@ import type {
 } from "@/lib/types";
 import { api } from "@/lib/api";
 import { useAI } from "@/lib/ai-context";
+import { countryFlag, ExportCardModal } from "@/components/StoryCard";
 import {
   type NotifyLevel,
   browserPermission,
@@ -128,6 +131,11 @@ export default function LiveFeedPage() {
       ? localStorage.getItem("sw_cold_open") === "true"
       : false
   );
+
+  // Story DNA card
+  const [cardData, setCardData] = useState<StoryCardData | null>(null);
+  const [cardOpen, setCardOpen] = useState(false);
+  const [cardLoading, setCardLoading] = useState(false);
 
   // Export modal
   const [showExportModal, setShowExportModal] = useState(false);
@@ -381,6 +389,20 @@ export default function LiveFeedPage() {
   function selectStory(id: number) {
     setSelectedId(id);
     setPhonePanelOpen(true);
+    setCardData(null);
+    setCardOpen(false);
+  }
+
+  async function openCard() {
+    if (!panelStory) return;
+    setCardLoading(true);
+    try {
+      const data = cardData ?? await api.stories.card(panelStory.id);
+      setCardData(data);
+      setCardOpen(true);
+    } finally {
+      setCardLoading(false);
+    }
   }
 
   // ── Grouped stories ──────────────────────────────────────────────
@@ -647,11 +669,19 @@ export default function LiveFeedPage() {
               }}
             >
               <option value="">All topics</option>
-              {watchlistEntries.map((e) => (
-                <option key={e.id} value={String(e.id)}>
-                  {e.name}
-                </option>
-              ))}
+              {watchlistEntries.map((e) => {
+                const temp = temperatureMap[e.id];
+                const prefix = temp
+                  ? temp.ratio > 2 ? "🔴 "
+                  : temp.ratio < 0.3 ? "🔵 "
+                  : ""
+                  : "";
+                return (
+                  <option key={e.id} value={String(e.id)}>
+                    {prefix}{e.name}
+                  </option>
+                );
+              })}
             </select>
           </div>
 
@@ -883,6 +913,13 @@ export default function LiveFeedPage() {
                 <Link href="/intel/timeline" className="b g">
                   View on timeline
                 </Link>
+                <button
+                  className="b"
+                  onClick={() => void openCard()}
+                  disabled={cardLoading}
+                >
+                  {cardLoading ? "Loading…" : "Export card"}
+                </button>
               </div>
 
               {/* Content */}
@@ -915,7 +952,34 @@ export default function LiveFeedPage() {
                   {panelStory.classifier_result?.intent ? (
                     <span className="t">{panelStory.classifier_result.intent}</span>
                   ) : null}
+                  {panelStory.trust_score >= 1.5 && (
+                    <span className="t" title="High-trust sources" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: "#fbbf24" }} />
+                      Trusted
+                    </span>
+                  )}
+                  {panelStory.is_embargo_release && (
+                    <span className="t">Coordinated release</span>
+                  )}
+                  {panelStory.source_diversity < 0.4 && panelStory.source_count >= 3 && (
+                    <span className="t" style={{ color: "#fb923c" }}>Low diversity</span>
+                  )}
+                  {panelStory.has_contradiction && (
+                    <span className="t" style={{ color: "#fca5a5" }}>Contradicting sources</span>
+                  )}
                 </div>
+
+                {/* Alert banners */}
+                {selectedDetail?.has_narrative_shift && (
+                  <p style={{ marginTop: 12, padding: "8px 12px", background: "rgba(217,115,76,0.12)", borderRadius: 6, fontSize: 13, color: "#d9734c" }}>
+                    Framing of this story has shifted since it first broke.
+                  </p>
+                )}
+                {panelStory.has_contradiction && panelStory.contradiction_summary && (
+                  <p style={{ marginTop: 12, padding: "8px 12px", background: "rgba(185,28,28,0.15)", borderRadius: 6, fontSize: 13, color: "#fca5a5" }}>
+                    <strong>Source conflict: </strong>{panelStory.contradiction_summary}
+                  </p>
+                )}
 
                 {/* AI reason */}
                 {aiEnabled && panelStory.classifier_result?.reason && (
@@ -928,6 +992,13 @@ export default function LiveFeedPage() {
                     }}
                   >
                     {panelStory.classifier_result.reason}
+                  </p>
+                )}
+
+                {/* Key quote */}
+                {aiEnabled && panelStory.classifier_result?.key_quote && (
+                  <p style={{ marginTop: 16, paddingLeft: 12, borderLeft: "2px solid #3f4046", fontSize: 13, fontStyle: "italic", color: "#9a9ea6", lineHeight: "20px" }}>
+                    &ldquo;{panelStory.classifier_result.key_quote}&rdquo;
                   </p>
                 )}
 
@@ -987,6 +1058,17 @@ export default function LiveFeedPage() {
                           }}
                         >
                           <span className="m">{item.source_name}</span>
+                          {(() => {
+                            const profile: SourceProfile | undefined = selectedDetail?.source_profiles?.find((p) => p.source_name === item.source_name);
+                            if (!profile) return null;
+                            const dotColor: Record<string, string> = { left: "#3b82f6", "centre-left": "#60a5fa", centre: "#9ca3af", "centre-right": "#fb923c", right: "#ef4444" };
+                            return (
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11, color: "#8b8f97" }}>
+                                <span style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", background: dotColor[profile.lean] ?? "#6b7280", flexShrink: 0 }} />
+                                {profile.lean}{profile.country ? ` ${countryFlag(profile.country)}` : ""}
+                              </span>
+                            );
+                          })()}
                           <span className="f">
                             {item.source === "bluesky" || item.source === "mastodon"
                               ? "Social, not counted"
@@ -1001,6 +1083,13 @@ export default function LiveFeedPage() {
                               </span>
                             ))}
                         </div>
+                        {item.matched_keywords.length > 0 && (
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
+                            {item.matched_keywords.map((kw) => (
+                              <span key={kw} className="k" style={{ opacity: 0.7 }}>{kw}</span>
+                            ))}
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -1010,44 +1099,64 @@ export default function LiveFeedPage() {
                 <h3 style={{ marginTop: 32, fontSize: 13, fontWeight: 500, margin: "32px 0 0" }}>
                   Activity
                 </h3>
-                <ol
-                  style={{
-                    marginTop: 12,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 12,
-                    listStyle: "none",
-                    padding: 0,
-                  }}
-                >
-                  <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                    <span className="dot" style={{ background: "#8b8f97" }} />
-                    <span className="m" style={{ flex: 1 }}>
-                      <span style={{ color: "#eeeff1" }}>First seen</span>
-                    </span>
-                    <span className="s f num">{fmtTime(panelStory.first_seen_at)}</span>
-                  </li>
-                  {panelStory.source_count > 1 && (
+                {selectedDetail?.events && selectedDetail.events.length > 0 ? (
+                  <ol style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 10, listStyle: "none", padding: 0 }}>
+                    {selectedDetail.events.map((ev, i) => {
+                      const dotColor =
+                        ev.event_type === "source_added" ? "#4cc3d0"
+                        : ev.event_type === "confidence_changed" ? "#ff8a5c"
+                        : ev.event_type === "classified" ? "#b79bff"
+                        : ev.event_type === "narrative_shift" ? "#d97706"
+                        : ev.event_type === "first_seen" ? "#8b8f97"
+                        : "#4a4d55";
+                      const label =
+                        ev.event_type === "source_added" ? `Source added`
+                        : ev.event_type === "confidence_changed" ? `Confidence → ${(ev.detail ?? "").replace("_", " ")}`
+                        : ev.event_type === "classified" ? `AI classified${ev.detail ? ` · ${ev.detail}` : ""}`
+                        : ev.event_type === "narrative_shift" ? `Framing shifted${ev.detail ? ` · ${ev.detail}` : ""}`
+                        : ev.event_type === "first_seen" ? "First seen"
+                        : ev.event_type;
+                      return (
+                        <li key={i} style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                          <span className="dot" style={{ background: dotColor }} />
+                          <span className="m" style={{ flex: 1 }}>
+                            <span style={{ color: "#eeeff1" }}>{label}</span>
+                            {ev.event_type === "source_added" && ev.detail && (
+                              <span style={{ color: "#8b8f97" }}> · {ev.detail}</span>
+                            )}
+                          </span>
+                          <span className="s f num">{fmtTime(ev.occurred_at)}</span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : (
+                  <ol style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 12, listStyle: "none", padding: 0 }}>
                     <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                      <span className="dot" style={{ background: "#6aa5ff" }} />
-                      <span className="m" style={{ flex: 1 }}>
-                        <span style={{ color: "#eeeff1" }}>{panelStory.source_count} sources</span>{" "}
-                        now carry this story
-                      </span>
-                      <span className="s f num">{fmtTime(panelStory.updated_at)}</span>
+                      <span className="dot" style={{ background: "#8b8f97" }} />
+                      <span className="m" style={{ flex: 1 }}><span style={{ color: "#eeeff1" }}>First seen</span></span>
+                      <span className="s f num">{fmtTime(panelStory.first_seen_at)}</span>
                     </li>
-                  )}
-                  {panelStory.confidence !== "unconfirmed" && (
-                    <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                      <span className="dot" style={{ background: "#ff8a5c" }} />
-                      <span className="m" style={{ flex: 1 }}>
-                        <span style={{ color: "#eeeff1" }}>Confidence</span> changed to{" "}
-                        {panelStory.confidence.replace("_", " ")}
-                      </span>
-                      <span className="s f num">{fmtTime(panelStory.updated_at)}</span>
-                    </li>
-                  )}
-                </ol>
+                    {panelStory.source_count > 1 && (
+                      <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <span className="dot" style={{ background: "#6aa5ff" }} />
+                        <span className="m" style={{ flex: 1 }}>
+                          <span style={{ color: "#eeeff1" }}>{panelStory.source_count} sources</span> now carry this story
+                        </span>
+                        <span className="s f num">{fmtTime(panelStory.updated_at)}</span>
+                      </li>
+                    )}
+                    {panelStory.confidence !== "unconfirmed" && (
+                      <li style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                        <span className="dot" style={{ background: "#ff8a5c" }} />
+                        <span className="m" style={{ flex: 1 }}>
+                          <span style={{ color: "#eeeff1" }}>Confidence</span> changed to {panelStory.confidence.replace("_", " ")}
+                        </span>
+                        <span className="s f num">{fmtTime(panelStory.updated_at)}</span>
+                      </li>
+                    )}
+                  </ol>
+                )}
               </div>
             </>
           )}
@@ -1219,6 +1328,14 @@ export default function LiveFeedPage() {
       )}
 
       {/* Export modal */}
+      {cardOpen && cardData && (
+        <ExportCardModal
+          card={cardData}
+          onClose={() => setCardOpen(false)}
+          aiEnabled={aiEnabled}
+        />
+      )}
+
       {showExportModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center"
