@@ -7,6 +7,7 @@ import logging
 import logging.config
 import os
 import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -809,6 +810,63 @@ async def export_rss(
         page=1,
     )
     return Response(content=_build_atom_feed(stories), media_type="application/atom+xml")
+
+
+def _obsidian_slug(headline: str) -> str:
+    return headline.lower().replace(" ", "-")[:60]
+
+
+def _build_obsidian_vault(
+    stories: list[Any],
+    watchlist_map: dict[int, str],
+) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for story in stories:
+            slug = _obsidian_slug(story.headline)
+            filename = f"{story.id}-{slug}.md"
+            topics = [watchlist_map.get(wid, str(wid)) for wid in story.matched_watchlist_ids]
+            entity_names = [e["name"] for e in story.entities]
+            lines: list[str] = ["---"]
+            lines.append(f"confidence: {story.confidence}")
+            lines.append(f"source_count: {story.source_count}")
+            lines.append(f"first_seen_at: {story.first_seen_at}")
+            lines.append(f"updated_at: {story.updated_at}")
+            lines.append("watchlist_topics:")
+            for t in topics:
+                lines.append(f"  - {t}")
+            lines.append("entities:")
+            for e in entity_names:
+                lines.append(f"  - {e}")
+            lines.append("---")
+            lines.append("")
+            lines.append(f"## {story.headline}")
+            lines.append("")
+            for item in story.items:
+                pub = item.published_at or item.seen_at
+                lines.append(f"- {item.title} ({item.source_name}, {pub})")
+            zf.writestr(filename, "\n".join(lines))
+    buf.seek(0)
+    return buf.read()
+
+
+@app.post("/api/export/obsidian")
+async def export_obsidian(
+    request: Request,
+    watchlist_id: int | None = None,
+    hours: int = 24,
+) -> Response:
+    repo = _repo(request)
+    since = (datetime.now(UTC) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    base_stories, _ = repo.list_stories(watchlist_id=watchlist_id, since=since, limit=1000)
+    stories = [s for story in base_stories if (s := repo.get_story_with_items(story.id)) is not None]
+    watchlist_map = {w.id: w.name for w in repo.get_watchlist()}
+    zip_bytes = _build_obsidian_vault(stories, watchlist_map)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=signal-watcher-vault.zip"},
+    )
 
 
 @app.get("/api/stories/{story_id}", response_model=StoryWithItems)

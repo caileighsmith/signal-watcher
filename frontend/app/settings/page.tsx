@@ -80,6 +80,8 @@ export default function SettingsPage() {
   const [aiTestStatus, setAiTestStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [aiTestResponse, setAiTestResponse] = useState<string | null>(null);
 
+  const [obsidianStatus, setObsidianStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+
   useEffect(() => {
     api.settings.get().then((s) => {
       setSettings(s);
@@ -175,6 +177,23 @@ export default function SettingsPage() {
       setPruneStatus("saved");
       setTimeout(() => setPruneStatus("idle"), 2000);
     } catch { setPruneStatus("error"); }
+  }
+
+  async function exportObsidian() {
+    setObsidianStatus("loading");
+    try {
+      const res = await fetch("/api/export/obsidian", { method: "POST" });
+      if (!res.ok) { setObsidianStatus("error"); return; }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "signal-watcher-vault.zip";
+      a.click();
+      URL.revokeObjectURL(url);
+      setObsidianStatus("done");
+      setTimeout(() => setObsidianStatus("idle"), 3000);
+    } catch { setObsidianStatus("error"); }
   }
 
   async function runAiTest() {
@@ -438,6 +457,29 @@ export default function SettingsPage() {
             <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "8px 0 0" }}>
               Add <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>?confidence=widely_reported</code> or{" "}
               <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>?watchlist_id=1</code> to filter.
+            </p>
+          </PlaneSection>
+
+          <PlaneSection title="Export">
+            <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "0 0 16px" }}>
+              Export stories as a zip of Markdown files formatted for Obsidian. Each story becomes one note with YAML frontmatter and a bulleted source list.
+            </p>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <button
+                onClick={() => void exportObsidian()}
+                disabled={obsidianStatus === "loading"}
+                className="btn-accent"
+                style={{ height: 32, padding: "0 16px", fontSize: 13 }}
+              >
+                {obsidianStatus === "loading" ? "Building…" : "Download Obsidian vault"}
+              </button>
+              {obsidianStatus === "done" && <span style={{ fontSize: 12, color: "#7fa3a8" }}>Downloaded</span>}
+              {obsidianStatus === "error" && <span style={{ fontSize: 12, color: "var(--danger-text)" }}>Export failed</span>}
+            </div>
+            <p style={{ fontSize: 12, color: "var(--ink-muted)", margin: "8px 0 0" }}>
+              Defaults to stories from the last 24 hours. Add{" "}
+              <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>?hours=168</code> or{" "}
+              <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>?watchlist_id=1</code> for custom ranges.
             </p>
           </PlaneSection>
         </div>
