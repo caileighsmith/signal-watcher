@@ -49,6 +49,13 @@ export interface StoryEntity {
   type: "person" | "org" | "place";
 }
 
+export interface SourceProfile {
+  source_name: string;
+  lean: string;
+  country: string;
+  outlet_type: string;
+}
+
 export interface StoryResponse {
   id: number;
   headline: string;
@@ -65,6 +72,7 @@ export interface StoryResponse {
   is_embargo_release: boolean;
   source_diversity: number;
   tags: string[];
+  source_profiles: SourceProfile[];
 }
 
 export interface StoryEvent {

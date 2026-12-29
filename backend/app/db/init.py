@@ -4,7 +4,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 _conn: sqlite3.Connection | None = None
 _vec_available: bool = False
@@ -213,6 +213,13 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             lat  REAL NOT NULL,
             lng  REAL NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS source_profiles (
+            source_name TEXT PRIMARY KEY,
+            lean        TEXT NOT NULL DEFAULT '',
+            country     TEXT NOT NULL DEFAULT '',
+            outlet_type TEXT NOT NULL DEFAULT ''
+        );
     """)
     # Seed version if table is empty
     cur = conn.execute("SELECT COUNT(*) FROM schema_version")
@@ -256,6 +263,29 @@ def _create_schema(conn: sqlite3.Connection) -> None:
         conn.execute(
             "INSERT OR IGNORE INTO places (name, lat, lng) VALUES (?, ?, ?)",
             (_name, _lat, _lng),
+        )
+    # Seed source bias profiles for common outlets
+    _PROFILE_SEEDS = [
+        ("Reuters",         "centre",        "GB", "wire"),
+        ("AP",              "centre",        "US", "wire"),
+        ("BBC World",       "centre-left",   "GB", "broadcast"),
+        ("BBC Top Stories", "centre-left",   "GB", "broadcast"),
+        ("Fox News",        "right",         "US", "broadcast"),
+        ("CNN",             "centre-left",   "US", "broadcast"),
+        ("MSNBC",           "left",          "US", "broadcast"),
+        ("The Guardian",    "left",          "GB", "newspaper"),
+        ("NPR News",        "centre-left",   "US", "broadcast"),
+        ("Al Jazeera",      "centre",        "QA", "broadcast"),
+        ("Deutsche Welle",  "centre",        "DE", "broadcast"),
+        ("France 24",       "centre",        "FR", "broadcast"),
+        ("ABC News",        "centre-left",   "US", "broadcast"),
+        ("CBS News",        "centre-left",   "US", "broadcast"),
+        ("Sky News",        "centre",        "GB", "broadcast"),
+    ]
+    for _sn, _lean, _country, _otype in _PROFILE_SEEDS:
+        conn.execute(
+            "INSERT OR IGNORE INTO source_profiles (source_name, lean, country, outlet_type) VALUES (?, ?, ?, ?)",
+            (_sn, _lean, _country, _otype),
         )
     conn.commit()
 
@@ -624,6 +654,41 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 23")
         conn.commit()
         version = 23
+
+    if version < 24:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS source_profiles (
+                source_name TEXT PRIMARY KEY,
+                lean        TEXT NOT NULL DEFAULT '',
+                country     TEXT NOT NULL DEFAULT '',
+                outlet_type TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        _PROFILE_SEEDS_24 = [
+            ("Reuters",         "centre",        "GB", "wire"),
+            ("AP",              "centre",        "US", "wire"),
+            ("BBC World",       "centre-left",   "GB", "broadcast"),
+            ("BBC Top Stories", "centre-left",   "GB", "broadcast"),
+            ("Fox News",        "right",         "US", "broadcast"),
+            ("CNN",             "centre-left",   "US", "broadcast"),
+            ("MSNBC",           "left",          "US", "broadcast"),
+            ("The Guardian",    "left",          "GB", "newspaper"),
+            ("NPR News",        "centre-left",   "US", "broadcast"),
+            ("Al Jazeera",      "centre",        "QA", "broadcast"),
+            ("Deutsche Welle",  "centre",        "DE", "broadcast"),
+            ("France 24",       "centre",        "FR", "broadcast"),
+            ("ABC News",        "centre-left",   "US", "broadcast"),
+            ("CBS News",        "centre-left",   "US", "broadcast"),
+            ("Sky News",        "centre",        "GB", "broadcast"),
+        ]
+        for _sn, _lean, _country, _otype in _PROFILE_SEEDS_24:
+            conn.execute(
+                "INSERT OR IGNORE INTO source_profiles (source_name, lean, country, outlet_type) VALUES (?, ?, ?, ?)",
+                (_sn, _lean, _country, _otype),
+            )
+        conn.execute("UPDATE schema_version SET version = 24")
+        conn.commit()
+        version = 24
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

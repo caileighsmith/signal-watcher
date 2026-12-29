@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 
-import type { ClassifierResult, StoryEntity, StoryEvent, StoryResponse, StoryWithItems } from "@/lib/types";
+import type { ClassifierResult, SourceProfile, StoryEntity, StoryEvent, StoryResponse, StoryWithItems } from "@/lib/types";
 import { api } from "@/lib/api";
 import { ConfidenceBadge } from "./ConfidenceBadge";
 
@@ -48,11 +48,45 @@ const EVENT_DOT: Record<string, string> = {
   classified: "bg-purple-500",
 };
 
+const LEAN_DOT: Record<string, string> = {
+  left: "bg-blue-500",
+  "centre-left": "bg-blue-400",
+  centre: "bg-zinc-400",
+  "centre-right": "bg-orange-400",
+  right: "bg-red-500",
+};
+
+function countryFlag(code: string): string {
+  if (!code || code.length !== 2) return "";
+  return Array.from(code.toUpperCase())
+    .map((c) => String.fromCodePoint(0x1f1e6 - 65 + c.charCodeAt(0)))
+    .join("");
+}
+
 const EVENT_LABEL: Record<string, string> = {
   source_added: "Source added",
   confidence_changed: "Confidence →",
   classified: "AI classified",
 };
+
+function SourceBiasChips({ profiles }: { profiles: SourceProfile[] }) {
+  if (profiles.length === 0) return null;
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {profiles.map((p) => (
+        <span
+          key={p.source_name}
+          className="flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300"
+          title={`${p.lean} · ${p.country} · ${p.outlet_type}`}
+        >
+          <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${LEAN_DOT[p.lean] ?? "bg-zinc-500"}`} />
+          {p.source_name}
+          {p.country && <span>{countryFlag(p.country)}</span>}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 function StoryTimeline({ events }: { events: StoryEvent[] }) {
   if (events.length === 0) return null;
@@ -289,6 +323,7 @@ export function StoryCard({
 
       {expanded && detail && (
         <div className="mt-3 space-y-2 border-t border-zinc-800 pt-3">
+          <SourceBiasChips profiles={detail.source_profiles ?? []} />
           {detail.items.map((item) => (
             <div key={item.id} className="text-xs">
               <a

@@ -87,6 +87,7 @@ from .models import (
     SitrepListItem,
     SitrepRequest,
     SitrepResponse,
+    SourceProfileUpdate,
     SourceUpdate,
     StoryListResponse,
     StoryWithItems,
@@ -1370,6 +1371,22 @@ async def update_source(
             health.poll_interval = body.poll_interval
 
     return {"ok": True}
+
+
+# ── Source profiles ────────────────────────────────────────────────────────────
+
+@app.get("/api/sources/profiles")
+async def list_source_profiles(request: Request) -> list[dict[str, Any]]:
+    return _repo(request).get_all_source_profiles()
+
+
+@app.put("/api/sources/profiles/{source_name}")
+async def upsert_source_profile(
+    request: Request, source_name: str, body: SourceProfileUpdate
+) -> dict[str, Any]:
+    return _repo(request).upsert_source_profile(
+        source_name, body.lean, body.country, body.outlet_type
+    )
 
 
 # ── Settings ───────────────────────────────────────────────────────────────────

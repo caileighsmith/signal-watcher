@@ -91,6 +91,7 @@ class StoryResponse(BaseModel):
     tags: list[str] = []
     story_type: str = "news"
     social_count: int = 0
+    source_profiles: list[dict] = []
 
 
 class StoryWithItems(StoryResponse):
@@ -390,3 +391,11 @@ class EmbeddingStatusResponse(BaseModel):
     embedded_count: int
     total_stories: int
     coverage_pct: float
+
+
+# ── Source profiles ────────────────────────────────────────────────────────────
+
+class SourceProfileUpdate(BaseModel):
+    lean: str = ""
+    country: str = ""
+    outlet_type: str = ""

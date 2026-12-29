@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import type { AppSettings } from "@/lib/types";
+import type { AppSettings, SourceProfile } from "@/lib/types";
 import { api } from "@/lib/api";
 
 const CONFIDENCE_OPTIONS = ["unconfirmed", "multiple", "widely_reported"];
@@ -82,6 +82,10 @@ export default function SettingsPage() {
 
   const [obsidianStatus, setObsidianStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
 
+  const [sourceProfiles, setSourceProfiles] = useState<SourceProfile[]>([]);
+  const [profileDrafts, setProfileDrafts] = useState<Record<string, SourceProfile>>({});
+  const [profileSaveStatus, setProfileSaveStatus] = useState<Record<string, SaveState>>({});
+
   useEffect(() => {
     api.settings.get().then((s) => {
       setSettings(s);
@@ -104,6 +108,15 @@ export default function SettingsPage() {
       .then((d: { slack_webhook_configured?: boolean }) => { setSlackConfigured(d.slack_webhook_configured ?? false); })
       .catch(() => {});
     fetch("/api/chat/status").then(r => r.json()).then(setEmbedHealth).catch(() => {});
+    fetch("/api/sources/profiles")
+      .then((r) => r.json())
+      .then((profiles: SourceProfile[]) => {
+        setSourceProfiles(profiles);
+        const drafts: Record<string, SourceProfile> = {};
+        for (const p of profiles) drafts[p.source_name] = { ...p };
+        setProfileDrafts(drafts);
+      })
+      .catch(() => {});
   }, []);
 
   function handleProviderChange(provider: string) {
@@ -156,6 +169,27 @@ export default function SettingsPage() {
       setRssSaveStatus("saved");
       setTimeout(() => setRssSaveStatus("idle"), 2000);
     } catch { setRssSaveStatus("error"); }
+  }
+
+  async function saveProfile(sourceName: string) {
+    const draft = profileDrafts[sourceName];
+    if (!draft) return;
+    setProfileSaveStatus((s) => ({ ...s, [sourceName]: "saving" }));
+    try {
+      const res = await fetch(`/api/sources/profiles/${encodeURIComponent(sourceName)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lean: draft.lean, country: draft.country, outlet_type: draft.outlet_type }),
+      });
+      if (!res.ok) throw new Error("failed");
+      const updated = await res.json() as SourceProfile;
+      setSourceProfiles((prev) => prev.map((p) => p.source_name === sourceName ? updated : p));
+      setProfileDrafts((d) => ({ ...d, [sourceName]: { ...updated } }));
+      setProfileSaveStatus((s) => ({ ...s, [sourceName]: "saved" }));
+      setTimeout(() => setProfileSaveStatus((s) => ({ ...s, [sourceName]: "idle" })), 2000);
+    } catch {
+      setProfileSaveStatus((s) => ({ ...s, [sourceName]: "error" }));
+    }
   }
 
   function addFeed() {
@@ -481,6 +515,67 @@ export default function SettingsPage() {
               <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>?hours=168</code> or{" "}
               <code style={{ background: "var(--plane-raised)", padding: "1px 4px", borderRadius: 3 }}>?watchlist_id=1</code> for custom ranges.
             </p>
+          </PlaneSection>
+
+          <PlaneSection title="Source Profiles">
+            <p style={{ fontSize: 13, color: "var(--ink-muted)", margin: "0 0 12px" }}>
+              Political lean, country of origin, and outlet type for each known source. Shown as bias indicators on story cards.
+            </p>
+            {sourceProfiles.length === 0 ? (
+              <p style={{ fontSize: 13, color: "var(--ink-muted)" }}>No profiles loaded.</p>
+            ) : (
+              <div style={{ borderTop: "1px solid var(--line)" }}>
+                {sourceProfiles.map((p) => {
+                  const draft = profileDrafts[p.source_name] ?? p;
+                  const status = profileSaveStatus[p.source_name] ?? "idle";
+                  return (
+                    <div key={p.source_name} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}>
+                      <span style={{ width: 140, flexShrink: 0, fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={p.source_name}>
+                        {p.source_name}
+                      </span>
+                      <select
+                        value={draft.lean}
+                        onChange={(e) => setProfileDrafts((d) => ({ ...d, [p.source_name]: { ...draft, lean: e.target.value } }))}
+                        className="field"
+                        style={{ flex: "1 1 110px", minWidth: 90 }}
+                      >
+                        {["", "left", "centre-left", "centre", "centre-right", "right"].map((v) => (
+                          <option key={v} value={v}>{v || "—"}</option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        maxLength={2}
+                        placeholder="CC"
+                        value={draft.country}
+                        onChange={(e) => setProfileDrafts((d) => ({ ...d, [p.source_name]: { ...draft, country: e.target.value.toUpperCase() } }))}
+                        className="field"
+                        style={{ width: 48, textAlign: "center" }}
+                        title="ISO 3166-1 alpha-2 country code"
+                      />
+                      <input
+                        type="text"
+                        placeholder="outlet type"
+                        value={draft.outlet_type}
+                        onChange={(e) => setProfileDrafts((d) => ({ ...d, [p.source_name]: { ...draft, outlet_type: e.target.value } }))}
+                        className="field"
+                        style={{ flex: "1 1 100px", minWidth: 80 }}
+                      />
+                      <button
+                        onClick={() => void saveProfile(p.source_name)}
+                        disabled={status === "saving"}
+                        className="btn-ghost"
+                        style={{ height: 32, padding: "0 12px", fontSize: 12, flexShrink: 0 }}
+                      >
+                        {status === "saving" ? "Saving…" : "Save"}
+                      </button>
+                      {status === "saved" && <span style={{ fontSize: 12, color: "#7fa3a8" }}>Saved</span>}
+                      {status === "error" && <span style={{ fontSize: 12, color: "var(--danger-text)" }}>Error</span>}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </PlaneSection>
         </div>
       </div>

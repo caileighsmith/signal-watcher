@@ -257,10 +257,31 @@ def _fetch_tags(story_id: int, conn: sqlite3.Connection) -> list[str]:
     return [r["tag"] for r in rows]
 
 
+def _fetch_source_profiles(story_id: int, conn: sqlite3.Connection) -> list[dict]:
+    name_rows = conn.execute(
+        "SELECT DISTINCT source_name FROM items WHERE story_id = ?", (story_id,)
+    ).fetchall()
+    result = []
+    for nr in name_rows:
+        profile = conn.execute(
+            "SELECT source_name, lean, country, outlet_type FROM source_profiles WHERE source_name = ?",
+            (nr["source_name"],),
+        ).fetchone()
+        if profile:
+            result.append({
+                "source_name": profile["source_name"],
+                "lean": profile["lean"],
+                "country": profile["country"],
+                "outlet_type": profile["outlet_type"],
+            })
+    return result
+
+
 def _row_to_story(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> StoryResponse:
     cache = row["classifier_cache"]
     entities = _fetch_entities(row["id"], conn) if conn is not None else []
     tags = _fetch_tags(row["id"], conn) if conn is not None else []
+    source_profiles = _fetch_source_profiles(row["id"], conn) if conn is not None else []
     return StoryResponse(
         id=row["id"],
         headline=row["headline"],
@@ -278,6 +299,7 @@ def _row_to_story(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> S
         tags=tags,
         story_type=row["story_type"] if "story_type" in row.keys() else "news",
         social_count=row["social_count"] if "social_count" in row.keys() else 0,
+        source_profiles=source_profiles,
     )
 
 
@@ -1567,6 +1589,51 @@ class Repository:
             }
             for r in rows
         ]
+
+    # Source profiles
+
+    def get_source_profile(self, source_name: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT source_name, lean, country, outlet_type FROM source_profiles WHERE source_name = ?",
+            (source_name,),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "source_name": row["source_name"],
+            "lean": row["lean"],
+            "country": row["country"],
+            "outlet_type": row["outlet_type"],
+        }
+
+    def get_all_source_profiles(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT source_name, lean, country, outlet_type FROM source_profiles ORDER BY source_name"
+        ).fetchall()
+        return [
+            {
+                "source_name": r["source_name"],
+                "lean": r["lean"],
+                "country": r["country"],
+                "outlet_type": r["outlet_type"],
+            }
+            for r in rows
+        ]
+
+    def upsert_source_profile(self, source_name: str, lean: str, country: str, outlet_type: str) -> dict:
+        self.db.execute(
+            """INSERT INTO source_profiles (source_name, lean, country, outlet_type)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(source_name) DO UPDATE SET
+                   lean = excluded.lean,
+                   country = excluded.country,
+                   outlet_type = excluded.outlet_type""",
+            (source_name, lean, country, outlet_type),
+        )
+        self.db.commit()
+        result = self.get_source_profile(source_name)
+        assert result is not None
+        return result
 
     def get_digest(self, digest_id: int) -> dict | None:
         row = self.db.execute(
