@@ -480,6 +480,11 @@ export function StoryCard({
 
       {expanded && detail && (
         <div className="mt-3 space-y-2 border-t border-zinc-800 pt-3">
+          {detail.has_narrative_shift && (
+            <p className="rounded bg-amber-900/20 px-3 py-2 text-xs text-amber-300">
+              Framing of this story has shifted
+            </p>
+          )}
           {detail.has_contradiction && detail.contradiction_summary && (
             <p className="rounded bg-red-900/20 px-3 py-2 text-xs text-red-300">
               <span className="font-medium">Source conflict:</span> {detail.contradiction_summary}

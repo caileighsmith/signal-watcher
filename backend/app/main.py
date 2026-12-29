@@ -890,6 +890,14 @@ async def get_story(request: Request, story_id: int) -> StoryWithItems:
     return story
 
 
+@app.get("/api/stories/{story_id}/events")
+async def get_story_events(request: Request, story_id: int) -> list[dict[str, Any]]:
+    repo = _repo(request)
+    if repo.get_story(story_id) is None:
+        raise HTTPException(status_code=404, detail="Story not found")
+    return repo.get_story_events(story_id)
+
+
 def _build_story_card(
     story: StoryResponse,
     sources: list[str],

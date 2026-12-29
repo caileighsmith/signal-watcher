@@ -123,6 +123,13 @@ class Pipeline:
                 if refreshed is not None:
                     updated_story = refreshed
 
+        # Capture intent before cache clear so we can detect narrative shifts after re-classification
+        prev_intent: str | None = (
+            updated_story.classifier_result.get("intent")
+            if updated_story.classifier_result
+            else None
+        )
+
         # Clear stale classifier cache when source_count has grown by ≥2 since last classification
         if (
             self._provider is not None
@@ -151,6 +158,13 @@ class Pipeline:
                     self._repo.record_story_event(
                         updated_story.id, "classified", result_dict.get("intent") or None
                     )
+                    new_intent = result_dict.get("intent") or None
+                    if prev_intent and new_intent and prev_intent != new_intent:
+                        self._repo.record_story_event(
+                            updated_story.id,
+                            "narrative_shift",
+                            f"{prev_intent} → {new_intent}",
+                        )
                     refreshed = self._repo.get_story(updated_story.id)
                     if refreshed is not None:
                         updated_story = refreshed
@@ -213,10 +227,12 @@ class Pipeline:
         if best_story and best_sim >= threshold:
             return best_story
 
-        return self._repo.create_story(
+        story = self._repo.create_story(
             headline=raw.title,
             source=raw.source,
             source_name=raw.source_name,
             first_seen_at=seen_at,
             matched_watchlist_ids=matched_ids,
         )
+        self._repo.record_story_event(story.id, "first_seen", raw.source_name)
+        return story

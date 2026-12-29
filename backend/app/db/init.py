@@ -4,7 +4,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 _conn: sqlite3.Connection | None = None
 _vec_available: bool = False
@@ -705,6 +705,15 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE schema_version SET version = 25")
         conn.commit()
         version = 25
+
+    if version < 26:
+        # story_events table already created in v9; ensure index exists (idempotent)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_story_events_story_id ON story_events(story_id)
+        """)
+        conn.execute("UPDATE schema_version SET version = 26")
+        conn.commit()
+        version = 26
 
     if version < SCHEMA_VERSION:
         conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))

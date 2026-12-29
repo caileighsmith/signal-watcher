@@ -94,6 +94,7 @@ class StoryResponse(BaseModel):
     source_profiles: list[dict] = []
     has_contradiction: bool = False
     contradiction_summary: str | None = None
+    has_narrative_shift: bool = False
 
 
 class StoryWithItems(StoryResponse):

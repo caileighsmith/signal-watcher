@@ -75,6 +75,7 @@ export interface StoryResponse {
   source_profiles: SourceProfile[];
   has_contradiction: boolean;
   contradiction_summary: string | null;
+  has_narrative_shift: boolean;
 }
 
 export interface StoryEvent {

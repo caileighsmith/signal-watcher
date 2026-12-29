@@ -257,6 +257,14 @@ def _fetch_tags(story_id: int, conn: sqlite3.Connection) -> list[str]:
     return [r["tag"] for r in rows]
 
 
+def _fetch_has_narrative_shift(story_id: int, conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM story_events WHERE story_id = ? AND event_type = 'narrative_shift' LIMIT 1",
+        (story_id,),
+    ).fetchone()
+    return row is not None
+
+
 def _fetch_source_profiles(story_id: int, conn: sqlite3.Connection) -> list[dict]:
     name_rows = conn.execute(
         "SELECT DISTINCT source_name FROM items WHERE story_id = ?", (story_id,)
@@ -282,6 +290,7 @@ def _row_to_story(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> S
     entities = _fetch_entities(row["id"], conn) if conn is not None else []
     tags = _fetch_tags(row["id"], conn) if conn is not None else []
     source_profiles = _fetch_source_profiles(row["id"], conn) if conn is not None else []
+    has_narrative_shift = _fetch_has_narrative_shift(row["id"], conn) if conn is not None else False
     return StoryResponse(
         id=row["id"],
         headline=row["headline"],
@@ -302,6 +311,7 @@ def _row_to_story(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> S
         source_profiles=source_profiles,
         has_contradiction=bool(row["has_contradiction"]) if "has_contradiction" in row.keys() else False,
         contradiction_summary=row["contradiction_summary"] if "contradiction_summary" in row.keys() else None,
+        has_narrative_shift=has_narrative_shift,
     )
 
 
@@ -956,6 +966,7 @@ class Repository:
                 if watchlist_id not in wids:
                     continue
             events = self.get_story_events(row["id"])
+            has_narrative_shift = _fetch_has_narrative_shift(row["id"], self.db)
             result.append({
                 "id": row["id"],
                 "headline": row["headline"],
@@ -964,6 +975,7 @@ class Repository:
                 "updated_at": row["updated_at"],
                 "source_count": row["source_count"],
                 "events": events,
+                "has_narrative_shift": has_narrative_shift,
             })
         return result
 

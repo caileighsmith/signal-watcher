@@ -11,6 +11,7 @@ interface TimelineStory {
   updated_at: string;
   source_count: number;
   events: { event_type: string; detail: string | null; occurred_at: string }[];
+  has_narrative_shift: boolean;
 }
 
 const CONF_BARS: Record<string, string> = {
@@ -185,6 +186,8 @@ export default function TimelinePage() {
                 const countLabel = story.source_count;
                 const labelRight = rightPct > 94;
 
+                const shiftPct = (leftPct + rightPct) / 2;
+
                 return (
                   <button
                     key={story.id}
@@ -212,6 +215,23 @@ export default function TimelinePage() {
                         borderRadius: 5,
                         background: barColor,
                       }} />
+                      {story.has_narrative_shift && (
+                        <span
+                          title="Framing shifted"
+                          aria-label="Framing shifted"
+                          style={{
+                            position: "absolute",
+                            left: `${shiftPct}%`,
+                            top: 0,
+                            transform: "translateX(-50%) rotate(45deg)",
+                            width: 10,
+                            height: 10,
+                            background: "#d97706",
+                            border: "1.5px solid #fbbf24",
+                            pointerEvents: "none",
+                          }}
+                        />
+                      )}
                       <span
                         className="s num"
                         style={{
