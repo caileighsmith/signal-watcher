@@ -18,7 +18,7 @@ SOURCE_DISPLAY = "GDELT"
 DEFAULT_TIMEOUT = 20.0
 DEFAULT_POLL_INTERVAL = 900  # 15 min — GDELT updates every 15 min
 MAX_RECORDS = 25
-TIMESPAN = "1h"
+TIMESPAN = "24h"
 MAX_KEYWORDS_PER_QUERY = 5
 
 _BASE_URL = "https://api.gdeltproject.org/api/v2/doc/doc"

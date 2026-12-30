@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
-import type { SourceHealth } from "@/lib/types";
+import { useEffect, useRef, useState } from "react";
+import type { AppSettings, SourceHealth } from "@/lib/types";
 import { api } from "@/lib/api";
 
 function timeAgo(iso: string | null): string {
@@ -54,17 +54,21 @@ function ToggleSwitch({ checked, onChange, disabled }: { checked: boolean; onCha
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 const STREAM_SOURCES = new Set(["bluesky"]);
+const CHANNEL_SOURCES = new Set(["telegram"]);
 
 export default function SourcesPage() {
   const [sources, setSources] = useState<SourceHealth[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
   const [saveState, setSaveState] = useState<Record<string, SaveState>>({});
+  const [channelInput, setChannelInput] = useState<Record<string, string>>({});
 
   function load() {
     api.sources.list().then((data) => {
       setSources(data);
       setLastRefreshed(new Date());
     });
+    api.settings.get().then(setSettings).catch(() => {});
   }
 
   useEffect(() => {
@@ -72,6 +76,47 @@ export default function SourcesPage() {
     const id = setInterval(load, 30_000);
     return () => clearInterval(id);
   }, []);
+
+  function getChannels(sourceId: string): string[] {
+    if (!settings) return [];
+    const src = settings.sources[sourceId] as Record<string, unknown> | undefined;
+    const ch = src?.channels;
+    return Array.isArray(ch) ? (ch as string[]) : [];
+  }
+
+  async function saveChannels(sourceId: string, channels: string[]) {
+    setSaveState((p) => ({ ...p, [sourceId]: "saving" }));
+    try {
+      await api.sources.update(sourceId, { channels });
+      setSettings((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          sources: {
+            ...prev.sources,
+            [sourceId]: { ...(prev.sources[sourceId] as object), channels },
+          },
+        };
+      });
+      setSaveState((p) => ({ ...p, [sourceId]: "saved" }));
+      setTimeout(() => setSaveState((p) => ({ ...p, [sourceId]: "idle" })), 2000);
+    } catch {
+      setSaveState((p) => ({ ...p, [sourceId]: "error" }));
+    }
+  }
+
+  function addChannel(sourceId: string) {
+    const raw = (channelInput[sourceId] ?? "").trim().replace(/^@/, "");
+    if (!raw) return;
+    const current = getChannels(sourceId);
+    if (current.includes(raw)) return;
+    void saveChannels(sourceId, [...current, raw]);
+    setChannelInput((p) => ({ ...p, [sourceId]: "" }));
+  }
+
+  function removeChannel(sourceId: string, channel: string) {
+    void saveChannels(sourceId, getChannels(sourceId).filter((c) => c !== channel));
+  }
 
   async function toggleSource(id: string, enabled: boolean) {
     setSaveState((p) => ({ ...p, [id]: "saving" }));
@@ -146,9 +191,11 @@ export default function SourcesPage() {
                 {sources.map((s) => {
                   const st = statusText(s);
                   const isStream = STREAM_SOURCES.has(s.source_id);
+                  const isChannelSource = CHANNEL_SOURCES.has(s.source_id);
                   const mins = s.poll_interval ? Math.round(s.poll_interval / 60) : null;
                   const ss = saveState[s.source_id] ?? "idle";
-                  return (
+                  const channels = isChannelSource ? getChannels(s.source_id) : [];
+                  return [
                     <tr key={s.source_id}>
                       <td style={tdBase}>
                         <span style={{ fontSize: 14, fontWeight: 500 }}>{s.source_name}</span>
@@ -197,8 +244,54 @@ export default function SourcesPage() {
                           disabled={ss === "saving"}
                         />
                       </td>
-                    </tr>
-                  );
+                    </tr>,
+                    isChannelSource && (
+                      <tr key={`${s.source_id}-channels`}>
+                        <td colSpan={6} style={{ ...tdBase, background: "var(--plane-sunk)", paddingTop: 10, paddingBottom: 12 }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                            <span style={{ fontSize: 12, color: "var(--ink-muted)", marginRight: 2 }}>Channels:</span>
+                            {channels.length === 0 && (
+                              <span style={{ fontSize: 12, color: "var(--ink-muted)", fontStyle: "italic" }}>none — add one below</span>
+                            )}
+                            {channels.map((ch) => (
+                              <span key={ch} style={{
+                                display: "inline-flex", alignItems: "center", gap: 4,
+                                fontSize: 12, padding: "2px 8px",
+                                background: "var(--plane-raised)", border: "1px solid var(--border)",
+                                borderRadius: "var(--r-pill)",
+                              }}>
+                                @{ch}
+                                <button
+                                  onClick={() => removeChannel(s.source_id, ch)}
+                                  style={{ background: "none", border: "none", cursor: "pointer", color: "var(--ink-muted)", padding: 0, fontSize: 13, lineHeight: 1 }}
+                                  aria-label={`Remove @${ch}`}
+                                >×</button>
+                              </span>
+                            ))}
+                            <form
+                              onSubmit={(e) => { e.preventDefault(); addChannel(s.source_id); }}
+                              style={{ display: "flex", gap: 4, marginLeft: 4 }}
+                            >
+                              <input
+                                type="text"
+                                placeholder="channel_name"
+                                value={channelInput[s.source_id] ?? ""}
+                                onChange={(e) => setChannelInput((p) => ({ ...p, [s.source_id]: e.target.value }))}
+                                style={{
+                                  width: 140, padding: "2px 8px", fontSize: 12,
+                                  border: "1px solid var(--border)", borderRadius: "var(--r-field)",
+                                  background: "var(--plane-sunk)", color: "var(--ink)",
+                                }}
+                              />
+                              <button type="submit" className="btn-sm" style={{ fontSize: 12, padding: "2px 10px" }}>
+                                Add
+                              </button>
+                            </form>
+                          </div>
+                        </td>
+                      </tr>
+                    ),
+                  ];
                 })}
               </tbody>
             </table>

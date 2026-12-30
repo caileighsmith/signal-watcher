@@ -132,6 +132,31 @@ DEFAULT_SETTINGS: dict[str, Any] = {
                 # Accountability / watchdog
                 {"name": "ACLU", "url": "https://www.aclu.org/rss/aclu-news"},
                 {"name": "National Security Archive", "url": "https://nsarchive.gwu.edu/news/feed"},
+                # US government (expanded)
+                {"name": "Treasury", "url": "https://home.treasury.gov/news/press-releases.rss"},
+                {"name": "DHS", "url": "https://www.dhs.gov/news/rss.xml"},
+                {"name": "DoD", "url": "https://www.defense.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=1&Site=945&max=10"},
+                {"name": "CDC", "url": "https://tools.cdc.gov/api/v2/resources/media/403372.rss"},
+                {"name": "FDA", "url": "https://www.fda.gov/feeds/fda-safety-recalls.rss"},
+                {"name": "NIST", "url": "https://www.nist.gov/node/feed"},
+                {"name": "USAID", "url": "https://www.usaid.gov/rss/press-releases"},
+                # International bodies
+                {"name": "EU Commission", "url": "https://ec.europa.eu/commission/presscorner/home/en/rss"},
+                {"name": "European Parliament", "url": "https://www.europarl.europa.eu/rss/en/pressreleases/main.xml"},
+                {"name": "IAEA", "url": "https://www.iaea.org/feeds/topstories.rss"},
+                {"name": "Council of Europe", "url": "https://www.coe.int/en/web/portal/rss-news"},
+                {"name": "INTERPOL", "url": "https://www.interpol.int/en/rss/News-and-Events"},
+                # Academic / research
+                {"name": "arXiv AI", "url": "https://arxiv.org/rss/cs.AI"},
+                {"name": "arXiv Security", "url": "https://arxiv.org/rss/cs.CR"},
+                {"name": "NBER", "url": "https://www.nber.org/rss/new_working_papers.xml"},
+                {"name": "CSIS", "url": "https://www.csis.org/feeds/research"},
+                {"name": "Carnegie Endowment", "url": "https://carnegieendowment.org/rss/enr"},
+                {"name": "Atlantic Council", "url": "https://www.atlanticcouncil.org/feed/"},
+                {"name": "Wilson Center", "url": "https://www.wilsoncenter.org/RSS/all"},
+                {"name": "Chatham House", "url": "https://www.chathamhouse.org/feeds/all"},
+                {"name": "Stimson Center", "url": "https://www.stimson.org/feed/"},
+                {"name": "Project Syndicate", "url": "https://www.project-syndicate.org/rss"},
             ],
         },
         "google_news": {"enabled": True, "poll_interval": 300, "feeds": []},
@@ -143,6 +168,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "sec_edgar": {"enabled": True, "poll_interval": 600, "feeds": []},
         "courtlistener": {"enabled": True, "poll_interval": 900, "feeds": []},
         "gdelt": {"enabled": True, "poll_interval": 900, "feeds": []},
+        "telegram": {"enabled": True, "poll_interval": 300, "channels": []},
+        "usaspending": {"enabled": True, "poll_interval": 3600, "feeds": []},
     },
 }
 
@@ -250,6 +277,33 @@ SOURCE_TRUST: dict[str, float] = {
     # Accountability (new)
     "ACLU": 0.80,
     "National Security Archive": 0.88,
+    # US government (expanded)
+    "Treasury": 0.95,
+    "DHS": 0.90,
+    "DoD": 0.90,
+    "CDC": 0.93,
+    "FDA": 0.93,
+    "NIST": 0.90,
+    "USAID": 0.88,
+    # International bodies
+    "EU Commission": 0.90,
+    "European Parliament": 0.88,
+    "IAEA": 0.93,
+    "Council of Europe": 0.88,
+    "INTERPOL": 0.90,
+    # Academic / research
+    "arXiv AI": 0.75,
+    "arXiv Security": 0.78,
+    "NBER": 0.85,
+    "CSIS": 0.83,
+    "Carnegie Endowment": 0.83,
+    "Atlantic Council": 0.80,
+    "Wilson Center": 0.82,
+    "Chatham House": 0.85,
+    "Stimson Center": 0.80,
+    "Project Syndicate": 0.75,
+    # USASpending
+    "USASpending": 0.95,
 }
 
 
@@ -683,8 +737,10 @@ class Repository:
         if row is None:
             return AppSettings(**DEFAULT_SETTINGS)
         data = json.loads(row["value"])
-        # Merge defaults for any missing keys
+        # Merge top-level keys, then deep-merge sources so newly added
+        # source IDs always appear even when the DB predates them.
         merged = {**DEFAULT_SETTINGS, **data}
+        merged["sources"] = {**DEFAULT_SETTINGS.get("sources", {}), **data.get("sources", {})}
         return AppSettings(**merged)
 
     def save_settings(self, settings: AppSettings) -> None:

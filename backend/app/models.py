@@ -120,6 +120,7 @@ class SourceUpdate(BaseModel):
     enabled: bool | None = None
     poll_interval: int | None = None
     feeds: list[dict[str, str]] | None = None
+    channels: list[str] | None = None
 
 
 # ── Settings ───────────────────────────────────────────────────────────────────

@@ -47,6 +47,12 @@ from .collectors.courtlistener import CourtListenerCollector
 from .collectors.gdelt import SOURCE_DISPLAY as GDELT_DISPLAY
 from .collectors.gdelt import SOURCE_ID as GDELT_ID
 from .collectors.gdelt import GDELTCollector
+from .collectors.telegram import SOURCE_DISPLAY as TG_DISPLAY
+from .collectors.telegram import SOURCE_ID as TG_ID
+from .collectors.telegram import TelegramCollector
+from .collectors.usaspending import SOURCE_DISPLAY as USA_DISPLAY
+from .collectors.usaspending import SOURCE_ID as USA_ID
+from .collectors.usaspending import USASpendingCollector
 from .collectors.github import SOURCE_DISPLAY as GITHUB_DISPLAY
 from .collectors.github import SOURCE_ID as GITHUB_ID
 from .collectors.github import GitHubCollector
@@ -138,6 +144,8 @@ _health_registry: dict[str, SourceHealth] = {
     EDGAR_ID: SourceHealth(source_id=EDGAR_ID, source_name=EDGAR_DISPLAY, poll_interval=600, enabled=False),
     CL_ID: SourceHealth(source_id=CL_ID, source_name=CL_DISPLAY, poll_interval=900),
     GDELT_ID: SourceHealth(source_id=GDELT_ID, source_name=GDELT_DISPLAY, poll_interval=900),
+    TG_ID: SourceHealth(source_id=TG_ID, source_name=TG_DISPLAY, poll_interval=300),
+    USA_ID: SourceHealth(source_id=USA_ID, source_name=USA_DISPLAY, poll_interval=3600),
 }
 
 _collector_tasks_by_id: dict[str, asyncio.Task[None]] = {}
@@ -321,6 +329,32 @@ async def start_collector(
             name="gdelt_collector",
         )
         log.info("GDELT collector started, interval=%ds", health.poll_interval)
+        return task
+
+    if source_id == TG_ID:
+        tg_cfg = settings.sources.get(TG_ID, {})
+        health = _health_registry[TG_ID]
+        health.enabled = True
+        health.poll_interval = int(tg_cfg.get("poll_interval", 300))
+        tg_collector = TelegramCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            tg_collector.run(health.poll_interval),
+            name="telegram_collector",
+        )
+        log.info("Telegram collector started, interval=%ds", health.poll_interval)
+        return task
+
+    if source_id == USA_ID:
+        usa_cfg = settings.sources.get(USA_ID, {})
+        health = _health_registry[USA_ID]
+        health.enabled = True
+        health.poll_interval = int(usa_cfg.get("poll_interval", 3600))
+        usa_collector = USASpendingCollector(pipeline, repo, health)
+        task = asyncio.create_task(
+            usa_collector.run(health.poll_interval),
+            name="usaspending_collector",
+        )
+        log.info("USASpending collector started, interval=%ds", health.poll_interval)
         return task
 
     if source_id == EDGAR_ID:
@@ -591,7 +625,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.embed_provider = embed_provider
 
     if not config.demo_mode:
-        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, GITHUB_ID, MASTODON_ID, WIKIPEDIA_ID, EDGAR_ID, CL_ID, GDELT_ID):
+        for src_id in (SOURCE_ID, GN_ID, HN_ID, BS_ID, GITHUB_ID, MASTODON_ID, WIKIPEDIA_ID, EDGAR_ID, CL_ID, GDELT_ID, TG_ID, USA_ID):
             src_cfg = settings.sources.get(src_id, {})
             if src_cfg.get("enabled", True):
                 task = await start_collector(src_id, settings, pipeline, repo)
@@ -1431,6 +1465,8 @@ async def update_source(
         src["poll_interval"] = body.poll_interval
     if body.feeds is not None:
         src["feeds"] = body.feeds
+    if body.channels is not None:
+        src["channels"] = [str(c).strip().lstrip("@") for c in body.channels if str(c).strip()]
 
     settings.sources[source_id] = src
     repo.save_settings(settings)

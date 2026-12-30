@@ -79,7 +79,7 @@ export const api = {
   },
   sources: {
     list: () => get<SourceHealth[]>("/api/sources"),
-    update: (id: string, body: { enabled?: boolean; poll_interval?: number; feeds?: { name: string; url: string }[] }) =>
+    update: (id: string, body: { enabled?: boolean; poll_interval?: number; feeds?: { name: string; url: string }[]; channels?: string[] }) =>
       put<Record<string, unknown>>(`/api/sources/${id}`, body),
   },
   settings: {
